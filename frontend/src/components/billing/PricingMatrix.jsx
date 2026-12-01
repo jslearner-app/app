@@ -65,7 +65,7 @@ export const PricingMatrix = ({ publicMode = false, currentPlan }) => {
         className={`mt-8 w-full h-11 font-semibold ${plan === "starter" ? "bg-emerald-500 hover:bg-emerald-400 text-emerald-950" : "bg-slate-100 hover:bg-white text-slate-900"}`}
       >
         {loading === plan && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-        {isCurrent ? "Current plan" : publicMode ? "Start 5-page free trial" : viaPortal ? "Switch plan in billing portal" : label}
+        {isCurrent ? "Current plan" : publicMode ? "Start 50-page free trial" : viaPortal ? "Switch plan in billing portal" : label}
       </Button>
     );
   };
