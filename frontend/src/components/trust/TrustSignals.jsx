@@ -1,11 +1,12 @@
 import { Lock, Quote, ServerCog, ShieldCheck, Timer, CreditCard } from "lucide-react";
 
 const PLATFORM_BADGES = [
-  { id: "shopify", title: "Shopify compatible", sub: "Direct CSV Ingestion Pipeline", logo: "/logos/shopify.svg", alt: "Shopify logo - Shopify payout CSV to QuickBooks journal entry" },
-  { id: "doordash", title: "DoorDash Data Partner", sub: "Automated Fee & Commission Parsing", logo: "/logos/doordash.svg", alt: "DoorDash logo - DoorDash payout CSV parser for bookkeepers" },
-  { id: "ubereats", title: "UberEats Ready", sub: "Instant Settlement Breakdown", logo: "/logos/ubereats.svg", alt: "UberEats logo - QuickBooks Online restaurant payout splitter" },
-  { id: "toast", title: "Toast Ecosystem", sub: "POS Daily Clearing Reconciliation", logo: "/logos/toast.svg", alt: "Toast logo - Toast journal entry breakdown tool" },
+  { id: "shopify", title: "Shopify CSV Compatible", sub: "Direct CSV Ingestion Pipeline", logo: "/logos/shopify.svg", alt: "Shopify logo - Shopify payout CSV to QuickBooks journal entry" },
+  { id: "doordash", title: "DoorDash CSV Compatible", sub: "Automated Fee & Commission Parsing", logo: "/logos/doordash.svg", alt: "DoorDash logo - DoorDash payout CSV parser for bookkeepers" },
+  { id: "ubereats", title: "UberEats CSV Ready", sub: "Instant Settlement Breakdown", logo: "/logos/ubereats.svg", alt: "UberEats logo - QuickBooks Online restaurant payout splitter" },
+  { id: "toast", title: "Toast CSV Compatible", sub: "POS Daily Clearing Reconciliation", logo: "/logos/toast.svg", alt: "Toast logo - Toast journal entry breakdown tool" },
 ];
+
 
 const REVIEWS = [
   {
@@ -94,10 +95,11 @@ export const IsolationBadge = ({ testId = "secure-isolation-badge" }) => (
 );
 
 const CHECKOUT_BADGES = [
-  { id: "quickbooks", title: "QuickBooks Certified", logo: "/logos/quickbooks.svg" },
-  { id: "xero", title: "Xero Approved", logo: "/logos/xero.svg" },
+  { id: "quickbooks", title: "QuickBooks CSV Compatible", logo: "/logos/quickbooks.svg" },
+  { id: "xero", title: "Xero CSV Compatible", logo: "/logos/xero.svg" },
   { id: "stripe", title: "Stripe Secure Checkout", logo: "/logos/stripe.svg" },
 ];
+
 
 export const CheckoutTrustBadges = () => (
   <div className="flex flex-col gap-3" data-testid="checkout-trust-badges">
