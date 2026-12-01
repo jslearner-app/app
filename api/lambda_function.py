@@ -415,26 +415,31 @@ def _prop_text(props: dict, *names):
     return None
 
 
-def parse_amount(val):
-    if val is None or (isinstance(val, float) and pd.isna(val)):
+def parse_amount(value):
+    if value is None:
         return None
-    s = str(val).strip()
-    if not s or s in ("-", "—", "N/A", "null"):
+    s = re.sub(r"(GBP|EUR|USD|CAD|AUD|\$|£|€)", "", str(value).strip(), flags=re.I).strip()
+    if not s or s in {"-", "—"}:
         return None
-    neg = False
-    if s.startswith("(") and s.endswith(")"):
-        neg = True
-        s = s[1:-1]
-    if s.startswith("-"):
-        neg = True
-        s = s[1:]
-    s = re.sub(r"^(GBP|EUR|USD|CAD|AUD)\s*", "", s, flags=re.I)
-    s = s.replace("$", "").replace("£", "").replace("€", "").replace(",", "").strip()
+    negative = (s.startswith("(") and s.endswith(")")) or s.startswith("-") or s.endswith("-")
+    s = s.strip("()+- ").replace(" ", "")
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        parts = s.split(",")
+        if len(parts[-1]) == 2:
+            s = "".join(parts[:-1]) + "." + parts[-1]
+        else:
+            s = s.replace(",", "")
     try:
-        n = round(float(s), 2)
-        return -n if neg else n
-    except ValueError:
+        amount = d2(s)
+    except Exception:
         return None
+    return float(-abs(amount) if negative else abs(amount))
+
 
 def entities_to_dataframe(document) -> pd.DataFrame:
     """Maps Bank Statement Parser table_item entities onto the ledger columns."""
@@ -517,33 +522,35 @@ def statement_totals(document) -> dict:
 
 def classify_transaction(description: str, withdrawal, deposit) -> dict:
     desc = (description or "").upper()
+    if any(k in desc for k in ("SOLDE DE DEBUT", "BEGIN SALDO", "OPENING BALANCE", "SOLDE INITIAL", "BROUGHT FORWARD")):
+        return {"category": "Bank & Merchant Fees", "tax_code": "Out of Scope", "triage": "sure"}
+
     if deposit and not withdrawal:
-        if any(k in desc for k in ("STRIPE", "SHOPIFY", "SQUARE", "PAYPAL", "DELIVEROO", "DOORDASH", "UBEREATS", "TOAST", "LAWPAY", "AMAZON SELLER", "TIKTOK", "ETSY", "KLARNA")):
-            return {"category": "Sales & Merchant Payouts", "tax_code": "Standard VAT / Sales Tax", "triage": "sure"}
-        if any(k in desc for k in ("INTEREST", "REFUND", "REBATE")):
+        if any(k in desc for k in ("STRIPE", "SHOPIFY", "SQUARE", "PAYPAL", "DELIVEROO", "DOORDASH", "UBEREATS", "TOAST", "LAWPAY", "AMAZON SELLER", "TIKTOK", "ETSY", "KLARNA", "MOLLIE", "ADYEN", "SUMUP", "ZETTLE", "WORLDLINE", "MONERIS", "TYRO", "AFTERPAY")):
+            return {"category": "Sales & Merchant Payouts", "tax_code": "Standard VAT / GST / Sales Tax", "triage": "sure"}
+        if any(k in desc for k in ("INTEREST", "REFUND", "REBATE", "REMBOURSEMENT")):
             return {"category": "Bank & Merchant Fees", "tax_code": "Exempt / Zero Rated", "triage": "sure"}
         return {"category": "Sales & Merchant Payouts", "tax_code": "Verify Receipt", "triage": "check_it"}
 
-    if any(k in desc for k in ("HMRC", "IRS", "VAT", "TAX", "COMPANIES HOUSE", "FRANCHISE TAX")):
+    if any(k in desc for k in ("HMRC", "IRS", "CRA ", "CANADA REVENUE", "ATO ", "AUSTRALIAN TAXATION", "VAT", "GST", "HST", "TAX", "COMPANIES HOUSE", "ASIC", "FRANCHISE TAX", "TVA", "BTW", "SPF FINANCES", "FOD FINANCIEN", "ONSS", "RSZ", "SECUREX", "PARTENA", "ACERTA", "LIANTIS")):
         return {"category": "Taxes & HMRC / IRS", "tax_code": "Out of Scope", "triage": "sure"}
-    if any(k in desc for k in ("AWS", "GOOGLE", "MICROSOFT", "XERO", "QUICKBOOKS", "INTUIT", "SLACK", "ZOOM", "ADOBE", "CANVA", "CLOUDFLARE", "HOSTINGER", "VERCEL", "RENDER", "GITHUB", "OPENAI", "ANTHROPIC", "HUBSPOT", "DROPBOX")):
-        return {"category": "Software & Subscriptions", "tax_code": "20% VAT / Reverse Charge", "triage": "sure"}
+    if any(k in desc for k in ("AWS", "GOOGLE", "MICROSOFT", "XERO", "QUICKBOOKS", "INTUIT", "MYOB", "SAGE", "FREEAGENT", "SLACK", "ZOOM", "ADOBE", "CANVA", "CLOUDFLARE", "HOSTINGER", "VERCEL", "RENDER", "GITHUB", "OPENAI", "ANTHROPIC", "HUBSPOT", "DROPBOX", "YUKI", "EXACT ONLINE", "ODOO")):
+        return {"category": "Software & Subscriptions", "tax_code": "Standard VAT / GST / Reverse Charge", "triage": "sure"}
     if any(k in desc for k in ("META ADS", "FACEBOOK", "GOOGLE ADS", "LINKEDIN", "TIKTOK ADS", "MAILCHIMP")):
-        return {"category": "Advertising & Marketing", "tax_code": "20% VAT / Reverse Charge", "triage": "sure"}
-    if any(k in desc for k in ("BANK FEE", "OVERDRAFT", "MONTHLY FEE", "WIRE FEE", "STRIPE FEE", "WISE FEE", "REVOLUT FEE", "MERCHANT FEE")):
+        return {"category": "Advertising & Marketing", "tax_code": "Standard VAT / GST / Reverse Charge", "triage": "sure"}
+    if any(k in desc for k in ("BANK FEE", "OVERDRAFT", "MONTHLY FEE", "ACCOUNT FEE", "WIRE FEE", "STRIPE FEE", "WISE FEE", "REVOLUT FEE", "MERCHANT FEE", "FRAIS BANCAIRES", "KOSTEN")):
         return {"category": "Bank & Merchant Fees", "tax_code": "Exempt / Zero Rated", "triage": "sure"}
-    if any(k in desc for k in ("VODAFONE", "EE ", "O2 ", "BT ", "THREE", "VERIZON", "AT&T", "T-MOBILE", "COMCAST", "BRITISH GAS", "EDF", "OCTOPUS ENERGY")):
-        return {"category": "Utilities & Telecom", "tax_code": "20% VAT / Standard", "triage": "sure"}
-    if any(k in desc for k in ("UBER", "TRAINLINE", "TFL", "NATIONAL RAIL", "DELTA", "UNITED", "BRITISH AIRWAYS", "RYANAIR", "EASYJET", "HOTEL", "MARRIOTT", "HILTON", "AIRBNB", "SHELL", "BP ", "ESSO")):
-        return {"category": "Travel & Subsistence", "tax_code": "Verify Receipt (VAT Trap)", "triage": "check_it"}
-    if any(k in desc for k in ("AMAZON", "AMZN", "TESCO", "SAINSBURY", "ASDA", "MORRISONS", "WALMART", "TARGET", "COSTCO", "STAPLES", "IKEA", "APPLE STORE")):
+    if any(k in desc for k in ("VODAFONE", "EE ", "O2 ", "BT ", "THREE", "VERIZON", "AT&T", "T-MOBILE", "COMCAST", "ROGERS", "BELL ", "TELUS", "SHAW", "TELSTRA", "OPTUS", "TPG", "AGL ", "ORIGIN ENERGY", "BRITISH GAS", "EDF", "OCTOPUS ENERGY", "PROXIMUS", "TELENET", "ORANGE", "BASE ", "ENGIE", "LUMINUS", "TOTALENERGIES", "VIVAQUA")):
+        return {"category": "Utilities & Telecom", "tax_code": "Standard VAT / GST", "triage": "sure"}
+    if any(k in desc for k in ("UBER", "LYFT", "DIDI", "OLA ", "TRAINLINE", "TFL", "NATIONAL RAIL", "PRESTO", "OPAL", "MYKI", "DELTA", "UNITED", "AMERICAN AIRLINES", "BRITISH AIRWAYS", "AIR CANADA", "WESTJET", "QANTAS", "VIRGIN AUSTRALIA", "JETSTAR", "RYANAIR", "EASYJET", "HOTEL", "MARRIOTT", "HILTON", "AIRBNB", "SHELL", "BP ", "ESSO", "CHEVRON", "PETRO-CANADA", "CALTEX", "AMPOL", "SNCB", "NMBS", "STIB", "MIVB", "DE LIJN", "TEC ", "Q-PARK", "INDIGO", "TOTAL ", "Q8 ", "TEXACO", "LUKOIL", "BRUSSELS AIRLINES")):
+        return {"category": "Travel & Subsistence", "tax_code": "Verify Receipt (VAT / GST Trap)", "triage": "check_it"}
+    if any(k in desc for k in ("AMAZON", "AMZN", "TESCO", "SAINSBURY", "ASDA", "MORRISONS", "WALMART", "TARGET", "COSTCO", "STAPLES", "OFFICEWORKS", "BUNNINGS", "HOME DEPOT", "LOWES", "CANADIAN TIRE", "LOBLAWS", "SHOPPERS DRUG", "WOOLWORTHS", "COLES", "KMART", "IKEA", "APPLE STORE", "BEST BUY", "COLRUYT", "DELHAIZE", "CARREFOUR", "ALDI", "LIDL", "ACTION", "KREFEL", "KRËFEL", "VANDEN BORRE", "MEDIAMARKT", "BOL.COM", "COOLBLUE", "BRICO", "HUBO", "FNAC")):
         return {"category": "Office & Supplies", "tax_code": "Verify Receipt (Mixed Use)", "triage": "check_it"}
-    if any(k in desc for k in ("PRET", "STARBUCKS", "COSTA", "RESTAURANT", "CAFE", "BISTRO", "PUB", "NANDO", "MCDONALD", "CHIPOTLE")):
-        return {"category": "Meals & Client Entertaining", "tax_code": "No VAT Reclaim (Entertaining)", "triage": "check_it"}
-    if any(k in desc for k in ("ATM", "CASH", "DIRECTOR", "OWNER DRAW", "PERSONAL", "TRANSFER TO", "ZELLE", "VENMO")):
+    if any(k in desc for k in ("PRET", "STARBUCKS", "COSTA", "TIM HORTONS", "RESTAURANT", "CAFE", "BISTRO", "PUB", "NANDO", "MCDONALD", "CHIPOTLE", "SUBWAY", "HUNGRY JACK", "GUZMAN", "QUICK ", "EXKI", "PANOS", "PAUL ", "LE PAIN QUOTIDIEN")):
+        return {"category": "Meals & Client Entertaining", "tax_code": "No VAT Reclaim / FBT Check", "triage": "check_it"}
+    if any(k in desc for k in ("ATM", "CASH", "DIRECTOR", "OWNER DRAW", "PERSONAL", "TRANSFER TO", "ZELLE", "VENMO", "INTERAC E-TRANSFER", "PAYID", "RETRAIT", "GELDOPNAME")):
         return {"category": "Owner's Draw / Director's Loan", "tax_code": "Out of Scope", "triage": "ask_client"}
     return {"category": "Uncategorized - Ask Client", "tax_code": "Verify Receipt", "triage": "ask_client"}
-
 
 def dataframe_to_rows(df: pd.DataFrame) -> list:
     rows = []
