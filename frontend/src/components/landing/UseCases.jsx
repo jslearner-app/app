@@ -6,7 +6,7 @@ const USE_CASES = [
     id: "pdf-to-excel",
     icon: FileSpreadsheet,
     title: "Convert PDF bank statement to Excel free no email",
-    text: "Drop a multi-page bank statement PDF and get clean Date, Description, Reference/Check #, Withdrawals, Deposits and Balance columns in an Excel workbook. Your first 5 pages are free, and Google sign-in takes one click.",
+    text: "Drop a multi-page bank statement PDF and get clean Date, Description, Reference/Check #, Withdrawals, Deposits, Account Categories and Balance columns in an Excel workbook. Your first 50 pages are free, and Google sign-in takes one click.",
   },
   {
     id: "qbo-restaurant-splitter",
