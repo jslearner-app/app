@@ -57,7 +57,7 @@ client, db = _connect_database()
 
 JWT_ALGORITHM = "HS256"
 COOKIE_OPTS = dict(httponly=True, secure=True, samesite="none", path="/")
-FREE_PAGE_LIMIT = 5
+FREE_PAGE_LIMIT = 50
 PAID_PLANS = {"starter", "agency"}
 PLAN_PAGE_LIMITS = {"free": FREE_PAGE_LIMIT, "starter": 200, "agency": 1000}
 LOW_PAGE_THRESHOLD = Decimal("0.8")
@@ -327,7 +327,7 @@ COLUMN_KEYWORDS = [
 ]
 
 
-DOCAI_MAX_PAGES = 15
+DOCAI_MAX_PAGES = 150
 
 
 class DocumentAINotConfigured(Exception):
@@ -415,20 +415,26 @@ def _prop_text(props: dict, *names):
     return None
 
 
-def parse_amount(value):
-    if value is None:
+def parse_amount(val):
+    if val is None or (isinstance(val, float) and pd.isna(val)):
         return None
-    s = str(value).strip().replace("$", "").replace(",", "").replace(" ", "")
-    if not s or s in {"-", "—"}:
+    s = str(val).strip()
+    if not s or s in ("-", "—", "N/A", "null"):
         return None
-    negative = s.startswith("(") and s.endswith(")")
-    s = s.strip("()")
+    neg = False
+    if s.startswith("(") and s.endswith(")"):
+        neg = True
+        s = s[1:-1]
+    if s.startswith("-"):
+        neg = True
+        s = s[1:]
+    s = re.sub(r"^(GBP|EUR|USD|CAD|AUD)\s*", "", s, flags=re.I)
+    s = s.replace("$", "").replace("£", "").replace("€", "").replace(",", "").strip()
     try:
-        amount = d2(s)
-    except Exception:
+        n = round(float(s), 2)
+        return -n if neg else n
+    except ValueError:
         return None
-    return float(-amount if negative else amount)
-
 
 def entities_to_dataframe(document) -> pd.DataFrame:
     """Maps Bank Statement Parser table_item entities onto the ledger columns."""
@@ -509,15 +515,48 @@ def statement_totals(document) -> dict:
     return {"starting_balance": found.get("starting_balance"), "ending_balance": found.get("ending_balance")}
 
 
+def classify_transaction(description: str, withdrawal, deposit) -> dict:
+    desc = (description or "").upper()
+    if deposit and not withdrawal:
+        if any(k in desc for k in ("STRIPE", "SHOPIFY", "SQUARE", "PAYPAL", "DELIVEROO", "DOORDASH", "UBEREATS", "TOAST", "LAWPAY", "AMAZON SELLER", "TIKTOK", "ETSY", "KLARNA")):
+            return {"category": "Sales & Merchant Payouts", "tax_code": "Standard VAT / Sales Tax", "triage": "sure"}
+        if any(k in desc for k in ("INTEREST", "REFUND", "REBATE")):
+            return {"category": "Bank & Merchant Fees", "tax_code": "Exempt / Zero Rated", "triage": "sure"}
+        return {"category": "Sales & Merchant Payouts", "tax_code": "Verify Receipt", "triage": "check_it"}
+
+    if any(k in desc for k in ("HMRC", "IRS", "VAT", "TAX", "COMPANIES HOUSE", "FRANCHISE TAX")):
+        return {"category": "Taxes & HMRC / IRS", "tax_code": "Out of Scope", "triage": "sure"}
+    if any(k in desc for k in ("AWS", "GOOGLE", "MICROSOFT", "XERO", "QUICKBOOKS", "INTUIT", "SLACK", "ZOOM", "ADOBE", "CANVA", "CLOUDFLARE", "HOSTINGER", "VERCEL", "RENDER", "GITHUB", "OPENAI", "ANTHROPIC", "HUBSPOT", "DROPBOX")):
+        return {"category": "Software & Subscriptions", "tax_code": "20% VAT / Reverse Charge", "triage": "sure"}
+    if any(k in desc for k in ("META ADS", "FACEBOOK", "GOOGLE ADS", "LINKEDIN", "TIKTOK ADS", "MAILCHIMP")):
+        return {"category": "Advertising & Marketing", "tax_code": "20% VAT / Reverse Charge", "triage": "sure"}
+    if any(k in desc for k in ("BANK FEE", "OVERDRAFT", "MONTHLY FEE", "WIRE FEE", "STRIPE FEE", "WISE FEE", "REVOLUT FEE", "MERCHANT FEE")):
+        return {"category": "Bank & Merchant Fees", "tax_code": "Exempt / Zero Rated", "triage": "sure"}
+    if any(k in desc for k in ("VODAFONE", "EE ", "O2 ", "BT ", "THREE", "VERIZON", "AT&T", "T-MOBILE", "COMCAST", "BRITISH GAS", "EDF", "OCTOPUS ENERGY")):
+        return {"category": "Utilities & Telecom", "tax_code": "20% VAT / Standard", "triage": "sure"}
+    if any(k in desc for k in ("UBER", "TRAINLINE", "TFL", "NATIONAL RAIL", "DELTA", "UNITED", "BRITISH AIRWAYS", "RYANAIR", "EASYJET", "HOTEL", "MARRIOTT", "HILTON", "AIRBNB", "SHELL", "BP ", "ESSO")):
+        return {"category": "Travel & Subsistence", "tax_code": "Verify Receipt (VAT Trap)", "triage": "check_it"}
+    if any(k in desc for k in ("AMAZON", "AMZN", "TESCO", "SAINSBURY", "ASDA", "MORRISONS", "WALMART", "TARGET", "COSTCO", "STAPLES", "IKEA", "APPLE STORE")):
+        return {"category": "Office & Supplies", "tax_code": "Verify Receipt (Mixed Use)", "triage": "check_it"}
+    if any(k in desc for k in ("PRET", "STARBUCKS", "COSTA", "RESTAURANT", "CAFE", "BISTRO", "PUB", "NANDO", "MCDONALD", "CHIPOTLE")):
+        return {"category": "Meals & Client Entertaining", "tax_code": "No VAT Reclaim (Entertaining)", "triage": "check_it"}
+    if any(k in desc for k in ("ATM", "CASH", "DIRECTOR", "OWNER DRAW", "PERSONAL", "TRANSFER TO", "ZELLE", "VENMO")):
+        return {"category": "Owner's Draw / Director's Loan", "tax_code": "Out of Scope", "triage": "ask_client"}
+    return {"category": "Uncategorized - Ask Client", "tax_code": "Verify Receipt", "triage": "ask_client"}
+
+
 def dataframe_to_rows(df: pd.DataFrame) -> list:
     rows = []
     for rec in df.to_dict("records"):
         rec["id"] = uuid.uuid4().hex[:10]
         rec["reference"] = rec.get("reference") or ""
         rec["description"] = rec.get("description") or ""
+        meta = classify_transaction(rec["description"], rec.get("withdrawal"), rec.get("deposit"))
+        rec["category"] = meta["category"]
+        rec["tax_code"] = meta["tax_code"]
+        rec["triage"] = meta["triage"]
         rows.append(rec)
     return rows
-
 
 def run_statement_pipeline(pdf_bytes: bytes):
     document = process_with_docai(pdf_bytes)
@@ -584,16 +623,27 @@ def safe_cell(value):
 
 
 def rows_to_export(rows: list, fmt: str) -> bytes:
-    df = pd.DataFrame(rows, columns=STATEMENT_COLUMNS)
-    for col in ("date", "description", "reference"):
-        df[col] = df[col].map(safe_cell)
-    df.columns = EXPORT_HEADERS
+    triage_labels = {"sure": "Sure", "check_it": "Check It", "ask_client": "Ask Client"}
+    enriched = []
+    for r in rows:
+        meta = classify_transaction(r.get("description", ""), r.get("withdrawal"), r.get("deposit"))
+        enriched.append({
+            "Date": safe_cell(r.get("date", "")),
+            "Description": safe_cell(r.get("description", "")),
+            "Reference/Check #": safe_cell(r.get("reference", "")),
+            "Category": safe_cell(r.get("category") or meta["category"]),
+            "Tax Code": safe_cell(r.get("tax_code") or meta["tax_code"]),
+            "Review Status": triage_labels.get(r.get("triage") or meta["triage"], "Ask Client"),
+            "Withdrawals": r.get("withdrawal"),
+            "Deposits": r.get("deposit"),
+            "Balance": r.get("balance"),
+        })
+    df = pd.DataFrame(enriched)
     if fmt == "xlsx":
         buf = io.BytesIO()
         df.to_excel(buf, index=False, sheet_name="Transactions", engine="openpyxl")
         return buf.getvalue()
     return df.to_csv(index=False, float_format="%.2f").encode("utf-8")
-
 
 # ---------- Running-balance reconciliation ("Needs Review") ----------
 def _row_net(row) -> Decimal:
@@ -665,7 +715,12 @@ def normalize_rows(rows: list) -> list:
     for r in rows:
         for k in AMOUNT_COLUMNS:
             r[k] = float(d2(r[k])) if r.get(k) is not None else None
+        meta = classify_transaction(r.get("description", ""), r.get("withdrawal"), r.get("deposit"))
+        r["category"] = (r.get("category") or "").strip() or meta["category"]
+        r["tax_code"] = (r.get("tax_code") or "").strip() or meta["tax_code"]
+        r["triage"] = (r.get("triage") or "").strip() or meta["triage"]
     return rows
+
 
 
 # =====================================================================
@@ -983,6 +1038,9 @@ class StatementRow(BaseModel):
     withdrawal: Optional[float] = None
     deposit: Optional[float] = None
     balance: Optional[float] = None
+    category: Optional[str] = None
+    tax_code: Optional[str] = None
+    triage: Optional[str] = None
 
 
 class StatementRows(BaseModel):
