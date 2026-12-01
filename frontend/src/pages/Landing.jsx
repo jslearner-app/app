@@ -22,7 +22,7 @@ const Section = ({ id, eyebrow, title, sub, children, testId }) => (
 );
 
 const MODULES = [
-  { icon: FileSpreadsheet, title: "Bank Statement Converter", text: "Drop multi-page PDF statements. Google Document AI bank statement parsing and a Pandas pipeline return a flat, editable ledger.", cols: ["Date", "Description", "Reference/Check #", "Withdrawals", "Deposits", "Balance"], out: "Excel / CSV ledger for backlogs" },
+  { icon: FileSpreadsheet, title: "Bank Statement Converter + Smart Coding", text: "Drop multi-page PDF statements. Our engine extracts transactions, suggests Chart of Accounts categories, and sorts rows into Sure, Check It, and Ask Client.", cols: ["Date", "Description", "Account Category", "Triage (Sure / Ask Client)", "Withdrawals", "Deposits", "Balance"], out: "Pre-coded QuickBooks & Xero CSV/Excel" },
   { icon: Scale, title: "Merchant Payout Splitter", text: "Upload Toast, DoorDash, UberEats, Shopify or Stripe exports. We split gross sales into net cash and commission expense.", cols: ["Dr Bank Clearing", "Dr Commissions Expense", "Cr Gross Sales Revenue"], out: "Balanced QuickBooks journal entry CSV" },
 ];
 
@@ -69,8 +69,9 @@ export default function Landing() {
             </p>
             <div className="reveal mt-9 flex flex-wrap gap-3" style={{ animationDelay: "180ms" }}>
               <Link to={ctaTo} className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold px-5 py-3 transition-colors" data-testid="hero-primary-cta">
-                Start with 5 free pages <ArrowRight className="h-4 w-4" />
+                Start free — 50 pages included <ArrowRight className="h-4 w-4" />
               </Link>
+
               <a href="#modules" className="inline-flex items-center rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 px-5 py-3 transition-colors" data-testid="hero-secondary-cta">See how it works</a>
             </div>
             <p className="reveal mt-5 text-xs text-slate-500" style={{ animationDelay: "240ms" }}>No credit card required · Files deleted after 1 hour</p>
@@ -147,7 +148,7 @@ export default function Landing() {
   </div>
 </section>
       
-      <Section id="pricing" eyebrow="Pricing" title="Start free. Upgrade when the backlog is real." sub="Your first 5 statement pages are on us." testId="landing-pricing-section">
+      <Section id="pricing" eyebrow="Pricing" title="Start free. Upgrade when the backlog is real." sub="Your first 50 statement pages are on us — no credit card required." testId="landing-pricing-section">
         <PricingMatrix publicMode />
       </Section>
 
