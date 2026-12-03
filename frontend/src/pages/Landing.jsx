@@ -79,6 +79,21 @@ export default function Landing() {
 
       <PlatformLogos />
 
+      <Section id="how" eyebrow="Workflow" title="Three steps, no onboarding call" testId="landing-how-section">
+        <div className="mb-8">
+          <PipelineMotion />
+        </div>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+          {STEPS.map((s) => (
+            <div key={s.n} className="surface p-6">
+              <div className="font-mono text-xs text-emerald-400">STEP {s.n}</div>
+              <h3 className="mt-2 text-lg font-medium text-slate-100">{s.title}</h3>
+              <p className="mt-2 text-sm text-slate-400">{s.text}</p>
+            </div>
+          ))}
+        </div>
+      </Section>
+
       <Section id="features" eyebrow="Two ingestion engines" title="One hub for messy statements and marketplace payouts" sub="Upload a raw document, verify the deterministic math check, and download an import-ready file." testId="landing-features-section">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {MODULES.map(({ icon: Icon, title, text, cols, out }) => (
@@ -105,21 +120,6 @@ export default function Landing() {
       </Section>
 
       <UseCases />
-
-      <Section id="how" eyebrow="Workflow" title="Three steps, no onboarding call" testId="landing-how-section">
-        <div className="mb-8">
-          <PipelineMotion />
-        </div>
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-          {STEPS.map((s) => (
-            <div key={s.n} className="surface p-6">
-              <div className="font-mono text-xs text-emerald-400">STEP {s.n}</div>
-              <h3 className="mt-2 text-lg font-medium text-slate-100">{s.title}</h3>
-              <p className="mt-2 text-sm text-slate-400">{s.text}</p>
-            </div>
-          ))}
-        </div>
-      </Section>
 
       <Section id="pricing" eyebrow="Pricing" title="Start free. Upgrade when the backlog is real." sub="Your first 50 statement pages are on us — no credit card required." testId="landing-pricing-section">
         <PricingMatrix publicMode />
