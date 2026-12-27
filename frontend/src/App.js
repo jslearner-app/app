@@ -6,6 +6,7 @@ import { AuthCallback } from "@/components/auth/AuthCallback";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { AppShell } from "@/components/layout/AppShell";
 import Landing from "@/pages/Landing";
+import DoorDashGuide from "@/pages/DoorDashGuide";
 import AuthPage from "@/pages/AuthPage";
 import Dashboard from "@/pages/Dashboard";
 import Clients from "@/pages/Clients";
@@ -33,6 +34,7 @@ function AppRouter() {
         <Route path="/history" element={<History />} />
         <Route path="/billing" element={<Billing />} />
         <Route path="/pricing" element={<Pricing />} />
+        <Route path="/how-to-record-doordash-payouts-in-quickbooks" element={<DoorDashGuide />} />
         <Route path="/payment/success" element={<PaymentSuccess />} />
         <Route path="/payment/cancel" element={<PaymentCancel />} />
       </Route>
