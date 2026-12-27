@@ -1658,12 +1658,6 @@ async def sample_payout_csv(platform: str, user: dict = Depends(get_current_user
                     headers={"Content-Disposition": f'attachment; filename="sample_{platform}_payout.csv"'})
 
 
----
-
-### Update `split_payout` and `recalculate_payout` Routes
-Also update those two route handlers (around lines **901–948** in your file [0.1.12]) so they pass the newly parsed columns into `build_ledger`:
-
-```python
 @app.post("/api/payouts")
 async def split_payout(
     file: UploadFile = File(...), client_id: str = Form(...), platform: str = Form(...),
