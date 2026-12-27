@@ -736,25 +736,38 @@ def normalize_rows(rows: list) -> list:
 PLATFORMS = ["toast", "doordash", "ubereats", "shopify", "stripe", "lawpay"]
 PLATFORM_NAMES = {"toast": "Toast", "doordash": "DoorDash", "ubereats": "UberEats", "shopify": "Shopify",
                   "stripe": "Stripe", "lawpay": "LawPay"}
+
 GROSS_KEYWORDS = ("gross", "subtotal", "sales", "order total", "amount", "total")
 NET_KEYWORDS = ("net", "payout", "deposit")
-FEE_KEYWORDS = ("fee", "commission", "charge")
+COMMISSION_KEYWORDS = ("commission", "service fee", "marketplace fee", "platform fee", "fee")
+PROCESSING_FEE_KEYWORDS = ("processing fee", "card fee", "payment fee", "stripe fee")
+TIP_KEYWORDS = ("tip", "gratuity")
+PROMO_KEYWORDS = ("promo", "discount", "marketing", "ad fee", "funded")
+TAX_KEYWORDS = ("sales tax", "tax collected", "vat", "gst", "tax")
+MARKETPLACE_TAX_KEYWORDS = ("marketplace facilitator tax", "marketplace tax", "facilitator tax")
+ADJUSTMENT_KEYWORDS = ("error", "adjustment", "dispute", "chargeback", "penalty")
+
 FILE_FEE_PLATFORMS = {"lawpay"}
 QBO_HEADERS = ["Journal No", "Journal Date", "Account", "Debits", "Credits", "Description", "Name", "Memo"]
 
 SAMPLE_CSV = {
-    "toast": "Business Date,Order Count,Gross Sales,Discounts,Net Sales,Deposit Amount\n"
-             "2026-09-01,84,2841.50,40.00,2801.50,1961.05\n2026-09-02,91,3120.75,0.00,3120.75,2184.53\n"
-             "2026-09-03,77,2560.20,25.50,2534.70,1774.29\n",
-    "doordash": "Payout Date,Order ID,Subtotal,Commission,Net Total\n"
-                "2026-09-04,DD-10021,64.20,19.26,44.94\n2026-09-04,DD-10022,38.90,11.67,27.23\n"
-                "2026-09-05,DD-10023,112.45,33.74,78.71\n2026-09-05,DD-10024,57.10,17.13,39.97\n",
-    "ubereats": "Date,Order ID,Sales (incl. tax),Uber Service Fee,Total Payout\n"
-                "2026-09-06,UE-5501,48.75,14.63,34.12\n2026-09-06,UE-5502,92.30,27.69,64.61\n"
-                "2026-09-07,UE-5503,31.15,9.35,21.80\n",
+    "toast": "Business Date,Order Count,Gross Sales,Discounts,Sales Tax,Tips,Net Sales,Deposit Amount\n"
+             "2026-09-01,84,2841.50,-40.00,224.12,410.00,2801.50,3435.62\n"
+             "2026-09-02,91,3120.75,0.00,249.66,485.20,3120.75,3855.61\n"
+             "2026-09-03,77,2560.20,-25.50,202.78,360.00,2534.70,3097.48\n",
+    "doordash": "Payout Date,Order ID,Subtotal,Sales Tax Collected,Marketplace Facilitator Tax,Customer Tip,Commission,Payment Processing Fee,Merchant Funded Promo,Error Charge,Net Total\n"
+                "2026-09-04,DD-10021,120.00,9.60,9.60,18.00,-30.00,-3.85,-10.00,0.00,94.15\n"
+                "2026-09-04,DD-10022,85.00,6.80,0.00,12.00,-21.25,-2.75,0.00,0.00,79.80\n"
+                "2026-09-05,DD-10023,200.00,16.00,16.00,25.00,-50.00,-6.20,-15.00,0.00,153.80\n"
+                "2026-09-05,ADJ-501,0.00,0.00,0.00,0.00,0.00,0.00,0.00,-12.50,-12.50\n",
+    "ubereats": "Date,Order ID,Sales (incl. tax),Tips,Uber Service Fee,Total Payout\n"
+                "2026-09-06,UE-5501,48.75,6.00,-14.63,40.12\n"
+                "2026-09-06,UE-5502,92.30,11.50,-27.69,76.11\n"
+                "2026-09-07,UE-5503,31.15,4.00,-9.35,25.80\n",
     "shopify": "Payout Date,Transaction ID,Gross Amount,Fee,Net Payout\n"
-               "2026-09-08,SH-7781,149.00,4.62,144.38\n2026-09-08,SH-7782,89.50,2.90,86.60\n"
-               "2026-09-09,SH-7783,320.00,9.58,310.42\n",
+               "2026-09-08,SH-7781,149.00,-4.62,144.38\n"
+               "2026-09-08,SH-7782,89.50,-2.90,86.60\n"
+               "2026-09-09,SH-7783,320.00,-9.58,310.42\n",
     "stripe": "id,Created (UTC),Gross,Fee,Net\n"
               "txn_1,2026-09-10,250.00,7.55,242.45\ntxn_2,2026-09-10,99.00,3.17,95.83\n"
               "txn_3,2026-09-11,1200.00,35.10,1164.90\n",
@@ -773,9 +786,12 @@ def _to_number(series: pd.Series) -> pd.Series:
     return nums.where(~negative, -nums)
 
 
-def _pick_column(df: pd.DataFrame, keywords, exclude=()):
+def _pick_column(df: pd.DataFrame, keywords, exclude=(), used_cols=None):
+    used_cols = used_cols or set()
     for kw in keywords:
         for col in df.columns:
+            if col in used_cols:
+                continue
             name = str(col).strip().lower()
             if kw in name and not any(x in name for x in exclude) and _to_number(df[col]).notna().any():
                 return col
@@ -791,30 +807,92 @@ def effective_rate(gross_total: float, fee_total: float) -> float:
 
 
 def parse_platform_csv(raw: bytes, platform: str = "") -> dict:
-    """Detects gross/net/fee columns; LawPay requires an explicit fee column (exact fees, no percentage)."""
+    """Detects gross, net, commissions, processing fees, tips, promos, sales tax, and adjustments."""
     try:
         df = pd.read_csv(io.BytesIO(raw), dtype=str, encoding_errors="replace")
     except Exception:
         raise ValueError("Could not read this file as CSV")
     if df.empty:
         raise ValueError("The CSV file has no data rows")
-    gross_col = _pick_column(df, GROSS_KEYWORDS, exclude=("net", "fee", "commission", "count", "id", "payout"))
+
+    used = set()
+    gross_col = _pick_column(df, GROSS_KEYWORDS, exclude=("net", "fee", "commission", "count", "id", "payout", "tax", "tip", "promo"), used_cols=used)
     if gross_col is None:
         raise ValueError(f"Could not detect a gross sales column. Columns found: {', '.join(map(str, df.columns))}")
-    net_col = _pick_column(df, NET_KEYWORDS, exclude=("fee", "commission", "date", "id", "count", "net sales"))
-    fee_col = _pick_column(df, FEE_KEYWORDS, exclude=("net", "gross", "rate", "%", "date", "id", "type"))
+    used.add(gross_col)
+
+    net_col = _pick_column(df, NET_KEYWORDS, exclude=("fee", "commission", "date", "id", "count", "net sales"), used_cols=used)
+    if net_col:
+        used.add(net_col)
+
+    proc_fee_col = _pick_column(df, PROCESSING_FEE_KEYWORDS, exclude=("net", "gross", "rate", "%", "date", "id"), used_cols=used)
+    if proc_fee_col:
+        used.add(proc_fee_col)
+
+    fee_col = _pick_column(df, COMMISSION_KEYWORDS, exclude=("net", "gross", "rate", "%", "date", "id", "type", "processing"), used_cols=used)
+    if fee_col:
+        used.add(fee_col)
+
     if platform in FILE_FEE_PLATFORMS and fee_col is None:
         raise ValueError(f"Could not find a fee column in this file. Columns found: {', '.join(map(str, df.columns))}")
+
+    tip_col = _pick_column(df, TIP_KEYWORDS, exclude=("id", "date", "rate", "%"), used_cols=used)
+    if tip_col:
+        used.add(tip_col)
+
+    promo_col = _pick_column(df, PROMO_KEYWORDS, exclude=("id", "date", "code", "name"), used_cols=used)
+    if promo_col:
+        used.add(promo_col)
+
+    mkt_tax_col = _pick_column(df, MARKETPLACE_TAX_KEYWORDS, exclude=("id", "date"), used_cols=used)
+    if mkt_tax_col:
+        used.add(mkt_tax_col)
+
+    tax_col = _pick_column(df, TAX_KEYWORDS, exclude=("id", "date", "incl", "marketplace", "facilitator"), used_cols=used)
+    if tax_col:
+        used.add(tax_col)
+
+    adj_col = _pick_column(df, ADJUSTMENT_KEYWORDS, exclude=("id", "date", "reason", "type"), used_cols=used)
+    if adj_col:
+        used.add(adj_col)
+
+    # Note: In CSVs, fees/promos/adjustments may be negative (-30.00) and refunds positive (+8.75).
+    # Taking -_sum(...) converts normal charges into positive expense amounts while preserving refund credits.
+    def _expense_sum(col_name):
+        if col_name is None:
+            return None
+        raw_sum = _sum(df[col_name])
+        # If column is stored as positive numbers (e.g. Stripe Fee = 7.55), keep positive; if negative (-30.00), flip sign
+        vals = _to_number(df[col_name]).dropna()
+        neg_count = (vals < 0).sum()
+        pos_count = (vals > 0).sum()
+        return float(-raw_sum if neg_count > pos_count else raw_sum)
+
+    gross_vals = _to_number(df[gross_col]).dropna()
+    gross_total = float(sum((d2(v) for v in gross_vals if v > 0), Decimal("0")))
+    refund_total = float(sum((d2(abs(v)) for v in gross_vals if v < 0), Decimal("0")))
+    tax_collected = float(_sum(df[tax_col])) if tax_col else 0.0
+    mkt_tax = float(_sum(df[mkt_tax_col])) if mkt_tax_col else 0.0
+    # Exclude marketplace facilitator tax retained by platform
+    remitted_tax = float(max(Decimal("0"), d2(tax_collected) - d2(mkt_tax))) if tax_col else None
+
     fees = _to_number(df[fee_col]).dropna() if fee_col is not None else pd.Series(dtype=float)
+
     return {
         "rows_parsed": int(len(df)),
         "gross_column": str(gross_col),
         "net_column": str(net_col) if net_col is not None else None,
-        "gross_total": float(_sum(df[gross_col])),
+        "gross_total": gross_total,
         "file_net_total": float(_sum(df[net_col])) if net_col is not None else None,
         "fee_column": str(fee_col) if fee_col is not None else None,
-        "fee_total": float(sum((abs(d2(v)) for v in fees), Decimal("0"))) if fee_col is not None else None,
+        "fee_total": _expense_sum(fee_col),
         "fee_line_items": int(len(fees)),
+        "processing_fee_total": _expense_sum(proc_fee_col),
+        "tip_total": float(_sum(df[tip_col])) if tip_col is not None else None,
+        "promo_total": _expense_sum(promo_col),
+        "tax_total": remitted_tax,
+        "adjustment_total": _expense_sum(adj_col),
+        "refund_total": refund_total,
     }
 
 
@@ -835,29 +913,116 @@ def _trust_ledger(gross: Decimal, fees: Decimal) -> dict:
             "difference": 0.0, "balanced": True}
 
 
-def build_ledger(gross_total: float, commission_rate: float, platform: str = "", fee_total: float = None) -> dict:
+def build_ledger(
+    gross_total: float,
+    commission_rate: float,
+    platform: str = "",
+    fee_total: float = None,
+    processing_fee_total: float = None,
+    tip_total: float = None,
+    promo_total: float = None,
+    tax_total: float = None,
+    adjustment_total: float = None,
+    force_rate: bool = False,
+) -> dict:
     gross = d2(gross_total)
     if platform in FILE_FEE_PLATFORMS:
-        return _trust_ledger(gross, d2(fee_total))
-    rate = Decimal(str(commission_rate)) / Decimal("100")
-    commission = d2(gross * rate)
-    net = gross - commission
+        return _trust_ledger(gross, d2(fee_total or 0))
+
+    # Use exact fee column from CSV unless user explicitly clicked Recalculate with a custom rate
+    use_file_fees = (fee_total is not None) and not force_rate
+    if use_file_fees:
+        commission = d2(fee_total)
+def build_ledger(
+    gross_total: float,
+    commission_rate: float,
+    platform: str = "",
+    fee_total: float = None,
+    processing_fee_total: float = None,
+    tip_total: float = None,
+    promo_total: float = None,
+    tax_total: float = None,
+    adjustment_total: float = None,
+    refund_total: float = None,
+    force_rate: bool = False,
+) -> dict:
+    gross = d2(gross_total)
+    if platform in FILE_FEE_PLATFORMS:
+        return _trust_ledger(gross, d2(fee_total or 0))
+
+    # Use exact fee column from CSV unless user explicitly clicked Recalculate with a custom rate
+    use_file_fees = (fee_total is not None) and not force_rate
+    if use_file_fees:
+        commission = d2(fee_total)
+        comm_memo = "Platform commissions (exact from file)"
+    else:
+        rate = Decimal(str(commission_rate)) / Decimal("100")
+        commission = d2(gross * rate)
+        comm_memo = f"Platform commission @ {commission_rate:g}%"
+
+    proc_fee = d2(processing_fee_total or 0)
+    tips = d2(tip_total or 0)
+    promos = d2(promo_total or 0)
+    tax = d2(tax_total or 0)
+    adjustments = d2(adjustment_total or 0)
+    refunds = d2(refund_total or 0)
+
+    # Net cash deposited = Gross - Refunds + Tips + Tax - Commission - Processing - Promos - Adjustments
+    net = gross - refunds + tips + tax - commission - proc_fee - promos - adjustments
+
     lines = [
         {"account": "Bank Clearing Account", "side": "debit", "debit": float(net), "credit": 0.0,
          "memo": "Net cash deposited"},
-        {"account": "Delivery Commissions Expense", "side": "debit", "debit": float(commission), "credit": 0.0,
-         "memo": f"Platform commission @ {commission_rate:g}%"},
-        {"account": "Gross Sales Revenue", "side": "credit", "debit": 0.0, "credit": float(gross),
-         "memo": "Total gross sales"},
     ]
-    total_debits = net + commission
+    if commission != 0:
+        lines.append({"account": "Delivery Commissions Expense", "side": "debit",
+                      "debit": float(commission) if commission > 0 else 0.0,
+                      "credit": float(abs(commission)) if commission < 0 else 0.0,
+                      "memo": comm_memo})
+    if proc_fee != 0:
+        lines.append({"account": "Merchant Processing Fees", "side": "debit",
+                      "debit": float(proc_fee) if proc_fee > 0 else 0.0,
+                      "credit": float(abs(proc_fee)) if proc_fee < 0 else 0.0,
+                      "memo": "Payment card processing fees"})
+    if promos != 0:
+        lines.append({"account": "Merchant-Funded Promotions", "side": "debit",
+                      "debit": float(promos) if promos > 0 else 0.0,
+                      "credit": float(abs(promos)) if promos < 0 else 0.0,
+                      "memo": "Marketing & merchant-funded discounts"})
+    if adjustments != 0:
+        lines.append({"account": "Delivery Error Adjustments", "side": "debit",
+                      "debit": float(adjustments) if adjustments > 0 else 0.0,
+                      "credit": float(abs(adjustments)) if adjustments < 0 else 0.0,
+                      "memo": "Order error charges & dispute adjustments"})
+    if refunds != 0:
+        lines.append({"account": "Delivery Refunds & Comps", "side": "debit",
+                      "debit": float(refunds), "credit": 0.0,
+                      "memo": "Customer refunds & order voids (contra-revenue)"})
+
+    lines.append({"account": "Gross Sales Revenue", "side": "credit", "debit": 0.0, "credit": float(gross),
+                  "memo": "Total gross sales"})
+
+    if tax != 0:
+        lines.append({"account": "Sales Tax Payable", "side": "credit",
+                      "debit": float(abs(tax)) if tax < 0 else 0.0,
+                      "credit": float(tax) if tax > 0 else 0.0,
+                      "memo": "Sales tax collected (excl. marketplace facilitator tax)"})
+    if tips != 0:
+        lines.append({"account": "Employee Tips Payable", "side": "credit",
+                      "debit": float(abs(tips)) if tips < 0 else 0.0,
+                      "credit": float(tips) if tips > 0 else 0.0,
+                      "memo": "Customer tips liability (excluded from revenue)"})
+
+    total_debits = sum((d2(l["debit"]) for l in lines), Decimal("0"))
+    total_credits = sum((d2(l["credit"]) for l in lines), Decimal("0"))
     return {
         "lines": lines,
         "total_debits": float(total_debits),
-        "total_credits": float(gross),
-        "difference": float(total_debits - gross),
-        "balanced": total_debits == gross,
+        "total_credits": float(total_credits),
+        "difference": float(total_debits - total_credits),
+        "balanced": total_debits == total_credits,
     }
+
 
 
 def net_variance(file_net_total, ledger: dict):
@@ -1493,6 +1658,12 @@ async def sample_payout_csv(platform: str, user: dict = Depends(get_current_user
                     headers={"Content-Disposition": f'attachment; filename="sample_{platform}_payout.csv"'})
 
 
+---
+
+### Update `split_payout` and `recalculate_payout` Routes
+Also update those two route handlers (around lines **901–948** in your file [0.1.12]) so they pass the newly parsed columns into `build_ledger`:
+
+```python
 @app.post("/api/payouts")
 async def split_payout(
     file: UploadFile = File(...), client_id: str = Form(...), platform: str = Form(...),
@@ -1508,9 +1679,19 @@ async def split_payout(
         parsed = await run_in_threadpool(parse_platform_csv, raw, platform)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    if platform in FILE_FEE_PLATFORMS:
+    if parsed.get("fee_total") is not None:
         commission_rate = effective_rate(parsed["gross_total"], parsed["fee_total"])
-    ledger = build_ledger(parsed["gross_total"], commission_rate, platform, parsed["fee_total"])
+    ledger = build_ledger(
+        parsed["gross_total"],
+        commission_rate,
+        platform,
+        fee_total=parsed.get("fee_total"),
+        processing_fee_total=parsed.get("processing_fee_total"),
+        tip_total=parsed.get("tip_total"),
+        promo_total=parsed.get("promo_total"),
+        tax_total=parsed.get("tax_total"),
+        adjustment_total=parsed.get("adjustment_total"),
+    )
     doc = {
         "id": new_id("pay"), "kind": "payout", "owner_id": user["user_id"],
         "client_id": client_doc["id"], "client_name": client_doc["name"], "platform": platform,
@@ -1540,7 +1721,18 @@ async def recalculate_payout(payout_id: str, body: RateIn, user: dict = Depends(
     doc = await _owned_payout(user, payout_id)
     if doc["platform"] in FILE_FEE_PLATFORMS:
         raise HTTPException(status_code=400, detail="LawPay fees are read from the file and can't be recalculated with a rate")
-    ledger = build_ledger(doc["gross_total"], body.commission_rate, doc["platform"])
+    ledger = build_ledger(
+        doc["gross_total"],
+        body.commission_rate,
+        doc["platform"],
+        fee_total=doc.get("fee_total"),
+        processing_fee_total=doc.get("processing_fee_total"),
+        tip_total=doc.get("tip_total"),
+        promo_total=doc.get("promo_total"),
+        tax_total=doc.get("tax_total"),
+        adjustment_total=doc.get("adjustment_total"),
+        force_rate=True,
+    )
     update = {"commission_rate": body.commission_rate, "ledger": ledger,
               "net_variance": net_variance(doc.get("file_net_total"), ledger)}
     await db.payouts.update_one({"id": payout_id, "owner_id": user["user_id"]}, {"$set": update})
