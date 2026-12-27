@@ -4,7 +4,6 @@ Disallow: /dashboard
 Disallow: /clients
 Disallow: /history
 Disallow: /billing
-Disallow: /pricing
 Disallow: /payment/
 
-Sitemap: https://ledgerstreamai.com
+Sitemap: https://ledgerstreamai.com/sitemap.xml
