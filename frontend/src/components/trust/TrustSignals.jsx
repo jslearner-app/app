@@ -111,3 +111,7 @@ export const CheckoutTrustBadges = () => (
     ))}
   </div>
 );
+
+export const PlatformLogos = TrustBadgesRow;
+export const SecurityReassurance = SecurityStrip;
+
