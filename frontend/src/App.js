@@ -6,6 +6,7 @@ import { AuthCallback } from "@/components/auth/AuthCallback";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { AppShell } from "@/components/layout/AppShell";
 import Landing from "@/pages/Landing";
+import PdfBankStatementGuide from "@/pages/PdfBankStatementGuide";
 import DoorDashGuide from "@/pages/DoorDashGuide";
 import AuthPage from "@/pages/AuthPage";
 import Dashboard from "@/pages/Dashboard";
@@ -34,6 +35,7 @@ function AppRouter() {
         <Route path="/history" element={<History />} />
         <Route path="/billing" element={<Billing />} />
         <Route path="/pricing" element={<Pricing />} />
+        <Route path="/how-to-convert-pdf-bank-statement-to-quickbooks" element={<PdfBankStatementGuide />} />
         <Route path="/how-to-record-doordash-payouts-in-quickbooks" element={<DoorDashGuide />} />
         <Route path="/payment/success" element={<PaymentSuccess />} />
         <Route path="/payment/cancel" element={<PaymentCancel />} />
