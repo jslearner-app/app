@@ -134,7 +134,22 @@ export default function Landing() {
       <SecurityReassurance />
 
       <footer className="border-t border-slate-800/80 py-10">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+       <div className="flex flex-wrap items-center justify-center gap-6 text-xs text-slate-400">
+            <Link to="/how-to-record-doordash-payouts-in-quickbooks" className="hover:text-white transition">
+              DoorDash to QuickBooks Guide
+            </Link>
+            <Link to="/how-to-convert-pdf-bank-statement-to-quickbooks" className="hover:text-white transition">
+              PDF Bank Statement to QBO Guide
+            </Link>
+            <Link to="/pricing" className="hover:text-white transition">
+              Pricing
+            </Link>
+            <Link to="/contact" className="hover:text-white transition">
+              Contact
+            </Link>
+          </div>
+
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 mb-6 pb-6 border-b border-slate-800/60 flex flex-wrap items-center justify-center gap-6 text-xs text-slate-400">
           <div className="flex items-center gap-2.5 text-slate-300">
             <BrandLogo size={28} />
             <span className="font-medium">LedgerStream AI</span>
