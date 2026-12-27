@@ -1685,6 +1685,7 @@ async def split_payout(
         promo_total=parsed.get("promo_total"),
         tax_total=parsed.get("tax_total"),
         adjustment_total=parsed.get("adjustment_total"),
+        refund_total=parsed.get("refund_total"),
     )
     doc = {
         "id": new_id("pay"), "kind": "payout", "owner_id": user["user_id"],
@@ -1725,6 +1726,7 @@ async def recalculate_payout(payout_id: str, body: RateIn, user: dict = Depends(
         promo_total=doc.get("promo_total"),
         tax_total=doc.get("tax_total"),
         adjustment_total=doc.get("adjustment_total"),
+        refund_total=doc.get("refund_total"),
         force_rate=True,
     )
     update = {"commission_rate": body.commission_rate, "ledger": ledger,
