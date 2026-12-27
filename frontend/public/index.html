@@ -1,172 +1,103 @@
 <!doctype html>
 <html lang="en">
-    <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="theme-color" content="#0b132b" />
-        <meta name="description" content="Convert PDF bank statements to Excel or CSV, clean up multi-year bookkeeping backlogs, and split Toast, DoorDash, Shopify and LawPay payouts into balanced QuickBooks Online journal entries." />
-        <meta name="keywords" content="Convert PDF bank statement to Excel free no email, QuickBooks online restaurant payout splitter, Toast journal entry breakdown tool, DoorDash payout CSV parser for bookkeepers, LawPay trust account deposit splitter QBO, Clean up messy bank statements PDF to CSV" />
-        <meta name="robots" content="index, follow, max-image-preview:large" />
-        <meta name="application-name" content="LedgerStream AI" />
-        <link rel="canonical" href="https://ledgerstreamai.com/" />
-        <meta property="og:type" content="website" />
-        <meta property="og:site_name" content="LedgerStream AI" />
-        <meta property="og:title" content="LedgerStream AI | The Financial Ingestion Hub for Modern Bookkeepers" />
-        <meta property="og:description" content="Convert PDF bank statements to Excel, clean up accounting backlogs, and split Toast, DoorDash, Shopify and LawPay payouts into balanced QuickBooks-ready journal entries." />
-        <meta name="twitter:card" content="summary" />
-        <meta name="twitter:title" content="LedgerStream AI | The Financial Ingestion Hub for Modern Bookkeepers" />
-        <meta name="twitter:description" content="PDF bank statement to Excel converter and QuickBooks Online payout splitter for bookkeepers." />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-        <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-        <script type="application/ld+json">
-        {
-          "@context": "https://schema.org",
-          "@graph": [
-            {
-              "@type": "SoftwareApplication",
-              "name": "LedgerStream AI",
-              "applicationCategory": "BusinessApplication",
-              "applicationSubCategory": "Accounting Software",
-              "operatingSystem": "Web",
-              "description": "The Financial Ingestion Hub for Modern Bookkeepers. Convert PDF bank statements to Excel, clean up multi-year historical accounting backlogs, and split marketplace payouts (Toast, DoorDash, Shopify, LawPay) into balanced QuickBooks-ready journal entries.",
-              "keywords": "Convert PDF bank statement to Excel free no email, QuickBooks online restaurant payout splitter, Toast journal entry breakdown tool, DoorDash payout CSV parser for bookkeepers, LawPay trust account deposit splitter QBO, Clean up messy bank statements PDF to CSV",
-              "featureList": ["PDF bank statement to Excel and CSV conversion", "Merchant payout splitter for Toast, DoorDash, UberEats, Shopify, Stripe and LawPay", "LawPay trust account deposit journal entries for QuickBooks Online", "Balanced QuickBooks Online journal entry CSV export", "Running balance reconciliation check", "Multi-client bookkeeping workspace"],
-              "audience": { "@type": "BusinessAudience", "audienceType": "Bookkeepers, CPA firms and accounting practices" },
-              "offers": [
-                { "@type": "Offer", "name": "Free Trial", "price": "0", "priceCurrency": "USD", "description": "5 free bank statement pages" },
-                { "@type": "Offer", "name": "Starter", "price": "99.00", "priceCurrency": "USD", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "99.00", "priceCurrency": "USD", "billingDuration": "P1M", "unitText": "MONTH" } },
-                { "@type": "Offer", "name": "Agency", "price": "199.00", "priceCurrency": "USD", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "199.00", "priceCurrency": "USD", "billingDuration": "P1M", "unitText": "MONTH" } }
-              ],
-              "publisher": { "@type": "Organization", "name": "LedgerStream AI" }
-            },
-            { "@type": "Organization", "name": "LedgerStream AI" }
-          ]
-        }
-        </script>
-        <!--
-        manifest.json provides metadata used when your web app is installed on a
-        user's mobile device or desktop. See https://developers.google.com/web/fundamentals/web-app-manifest/
-        -->
-        <!--
-        Notice the use of %PUBLIC_URL% in the tags above.
-        It will be replaced with the URL of the `public` folder during the build.
-        Only files inside the `public` folder can be referenced from the HTML.
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#020617" />
 
-        Unlike "/favicon.ico" or "favicon.ico", "%PUBLIC_URL%/favicon.ico" will
-        work correctly both with client-side routing and a non-root public URL.
-        Learn how to configure a non-root public URL by running `npm run build`.
-        -->
-        <title>LedgerStream AI | The Financial Ingestion Hub for Modern Bookkeepers</title>
-        <script>window.addEventListener("error",function(e){if(e.error instanceof DOMException&&e.error.name==="DataCloneError"&&e.message&&e.message.includes("PerformanceServerTiming")){e.stopImmediatePropagation();e.preventDefault()}},true);</script>
-        <script src="https://assets.emergent.sh/scripts/emergent-main.js"></script>
-        <!-- ===== Third-party header scripts (analytics, tag managers, widget loaders) =====
-             Paste vendor snippets inside the script block below and remove the comment markers.
-        <script type="text/javascript">
-            // Example (Crisp): window.$crisp = []; window.CRISP_WEBSITE_ID = "YOUR_CRISP_WEBSITE_ID";
-        </script>
-        ===== End third-party header scripts ===== -->
+    <title>LedgerStream AI | How to Record DoorDash, Toast &amp; PDF Bank Statements in QuickBooks</title>
+    <meta
+      name="description"
+      content="Learn how to record DoorDash, Toast &amp; Uber Eats payouts in QuickBooks Online—or automate it in seconds. Split gross sales, fees, promos &amp; tip liabilities and convert PDF bank statements to QBO/Xero CSVs."
+    />
+    <meta
+      name="keywords"
+      content="how to record doordash payouts in quickbooks online, how to split doordash fees and tips in quickbooks, how to reconcile toast payouts in quickbooks, how to convert pdf bank statement to quickbooks csv, how to record lawpay fees in quickbooks, bookkeeper tools"
+    />
+    <link rel="canonical" href="https://ledgerstreamai.com" />
 
-    <body>
-        <noscript>You need to enable JavaScript to run this app.</noscript>
-        <div id="root"></div>
-        <!--
-      This HTML file is a template.
-      If you open it directly in the browser, you will see an empty page.
+    <!-- Open Graph / LinkedIn / Social Sharing -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="LedgerStream AI" />
+    <meta property="og:title" content="LedgerStream AI | How to Record DoorDash, Toast &amp; PDF Bank Statements in QuickBooks" />
+    <meta
+      property="og:description"
+      content="Automate how you record DoorDash, Toast, Uber Eats &amp; LawPay payouts—and convert scanned PDF bank statements—into balanced QuickBooks Online &amp; Xero journal entries."
+    />
+    <meta property="og:url" content="https://ledgerstreamai.com" />
 
-      You can add webfonts, meta tags, or analytics to this file.
-      The build step will place the bundled scripts into the <body> tag.
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="LedgerStream AI | How to Reconcile DoorDash, Toast &amp; Bank PDFs in QBO" />
+    <meta
+      name="twitter:description"
+      content="Automate how you split DoorDash, Toast &amp; LawPay payouts and convert scanned PDF bank statements into balanced QBO &amp; Xero CSVs."
+    />
 
-      To begin the development, run `npm start` or `yarn start`.
-      To create a production bundle, use `npm run build` or `yarn build`.
-    -->
-        <script>
-            !(function (t, e) {
-                var o, n, p, r;
-                e.__SV ||
-                    ((window.posthog = e),
-                    (e._i = []),
-                    (e.init = function (i, s, a) {
-                        function g(t, e) {
-                            var o = e.split(".");
-                            2 == o.length && ((t = t[o[0]]), (e = o[1])),
-                                (t[e] = function () {
-                                    t.push(
-                                        [e].concat(
-                                            Array.prototype.slice.call(
-                                                arguments,
-                                                0,
-                                            ),
-                                        ),
-                                    );
-                                });
-                        }
-                        ((p = t.createElement("script")).type =
-                            "text/javascript"),
-                            (p.crossOrigin = "anonymous"),
-                            (p.async = !0),
-                            (p.src =
-                                s.api_host.replace(
-                                    ".i.posthog.com",
-                                    "-assets.i.posthog.com",
-                                ) + "/static/array.js"),
-                            (r =
-                                t.getElementsByTagName(
-                                    "script",
-                                )[0]).parentNode.insertBefore(p, r);
-                        var u = e;
-                        for (
-                            void 0 !== a ? (u = e[a] = []) : (a = "posthog"),
-                                u.people = u.people || [],
-                                u.toString = function (t) {
-                                    var e = "posthog";
-                                    return (
-                                        "posthog" !== a && (e += "." + a),
-                                        t || (e += " (stub)"),
-                                        e
-                                    );
-                                },
-                                u.people.toString = function () {
-                                    return u.toString(1) + ".people (stub)";
-                                },
-                                o =
-                                    "init me ws ys ps bs capture je Di ks register register_once register_for_session unregister unregister_for_session Ps getFeatureFlag getFeatureFlagPayload isFeatureEnabled reloadFeatureFlags updateEarlyAccessFeatureEnrollment getEarlyAccessFeatures on onFeatureFlags onSurveysLoaded onSessionId getSurveys getActiveMatchingSurveys renderSurvey canRenderSurvey canRenderSurveyAsync identify setPersonProperties group resetGroups setPersonPropertiesForFlags resetPersonPropertiesForFlags setGroupPropertiesForFlags resetGroupPropertiesForFlags reset get_distinct_id getGroups get_session_id get_session_replay_url alias set_config startSessionRecording stopSessionRecording sessionRecordingStarted captureException loadToolbar get_property getSessionProperty Es $s createPersonProfile Is opt_in_capturing opt_out_capturing has_opted_in_capturing has_opted_out_capturing clear_opt_in_out_capturing Ss debug xs getPageViewId captureTraceFeedback captureTraceMetric".split(
-                                        " ",
-                                    ),
-                                n = 0;
-                            n < o.length;
-                            n++
-                        )
-                            g(u, o[n]);
-                        e._i.push([i, s, a]);
-                    }),
-                    (e.__SV = 1));
-            })(document, window.posthog || []);
-            posthog.init("phc_DbsPb39SRc8z3EiQ6Dhj6ikv4H4rTKcht9d4sZSesceP", {
-                api_host: "https://ap.emergent.sh",
-                person_profiles: "identified_only", // or 'always' to create profiles for anonymous users as well,
-                session_recording: {
-                    recordCrossOriginIframes: true,
-                    capturePerformance: false,
-                },
-            });
-        </script>
-        <!-- ===== Footer: floating customer support widget (Voiceflow / Crisp) =====
-             Uncomment to mount. .support-widget-root (src/index.css) pins the launcher bottom-right
-             below dialogs, and app pages reserve bottom space so it never covers grid action buttons.
-        <div id="support-widget-root" class="support-widget-root" aria-label="Customer support chat"></div>
-        <script type="text/javascript">
-            // Voiceflow example:
-            // (function (d, t) {
-            //   var v = d.createElement(t), s = d.getElementsByTagName(t)[0];
-            //   v.onload = function () { window.voiceflow.chat.load({ verify: { projectID: "YOUR_PROJECT_ID" },
-            //     url: "https://general-runtime.voiceflow.com", versionID: "production",
-            //     render: { mode: "overlay", target: document.getElementById("support-widget-root") } }); };
-            //   v.src = "https://cdn.voiceflow.com/widget-next/bundle.mjs"; v.type = "text/javascript"; s.parentNode.insertBefore(v, s);
-            // })(document, "script");
-            // Crisp example:
-            // (function () { var d = document, s = d.createElement("script"); s.src = "https://client.crisp.chat/l.js"; s.async = 1; d.head.appendChild(s); })();
-        </script>
-        ===== End support widget ===== -->
-    </body>
+    <!-- Structured Data: SoftwareApplication + FAQPage for Google "How To / People Also Ask" Snippets -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "LedgerStream AI",
+            "applicationCategory": "FinanceApplication",
+            "operatingSystem": "Web",
+            "url": "https://ledgerstreamai.com",
+            "description": "Financial ingestion hub for bookkeepers. Automates how to record DoorDash, Toast, Uber Eats, Shopify, Stripe, and LawPay payouts in QuickBooks Online and Xero, and converts scanned PDF bank statements to CSV.",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD",
+              "description": "Free trial with 50 pages included"
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "How to record DoorDash payouts in QuickBooks Online?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Do not book the net bank deposit as sales. Record Gross Sales as income, separate commissions, payment processing fees, and merchant-funded promotions as expenses/contra-revenue, route customer tips to a balance sheet liability account, exclude marketplace facilitator tax, and match the net deposit to a Bank Clearing Account."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How to convert a scanned PDF bank statement to QuickBooks CSV?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Upload the multi-page PDF bank statement into LedgerStream AI to extract dates, descriptions, debits, and credits with deterministic balance verification, then export a clean QuickBooks Online or Xero CSV."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <noscript>
+      <main style="max-width: 800px; margin: 40px auto; font-family: sans-serif; line-height: 1.6;">
+        <h1>LedgerStream AI — How to Record DoorDash, Toast &amp; PDF Bank Statements in QuickBooks</h1>
+        <p>
+          Wondering how to record messy DoorDash, Toast, or Uber Eats payouts in QuickBooks Online without reconciliation errors? LedgerStream AI splits payouts and converts scanned PDF bank statements into balanced QBO &amp; Xero journal entry CSVs.
+        </p>
+        <h2>How to Split DoorDash &amp; Toast Payouts in QuickBooks Online</h2>
+        <ul>
+          <li>Credit Gross Sales Revenue for total food/drink sales.</li>
+          <li>Debit Delivery Commissions, Processing Fees, Merchant-Funded Promotions, and Refunds/Comps separately.</li>
+          <li>Credit Employee Tips Payable (balance sheet liability, never revenue) and Sales Tax Payable (excluding marketplace facilitator tax).</li>
+          <li>Debit Bank Clearing Account for the exact net deposit ($0.00 variance).</li>
+        </ul>
+        <h2>How to Convert Scanned PDF Bank Statements to QuickBooks &amp; Xero CSV</h2>
+        <p>
+          Extract transactions from native and scanned multi-page PDF bank statements with deterministic balance checks.
+        </p>
+      </main>
+    </noscript>
+    <div id="root"></div>
+  </body>
 </html>
