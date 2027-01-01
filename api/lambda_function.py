@@ -839,22 +839,24 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
 
             if first == "gross sales" and len(cells) > 1 and gross_sales == 0:
                 gross_sales = _parse_money(cells[1])
-            elif first == "discounts" and len(cells) > 1 and discounts == 0:
+            elif first in ("discounts", "discount") and len(cells) > 1 and discounts == 0:
                 discounts = abs(_parse_money(cells[1]))
-            elif first == "tax" and len(cells) > 1 and tax_total == 0:
+            elif first in ("tax", "taxes", "gst") and len(cells) > 1 and tax_total == 0:
                 tax_total = _parse_money(cells[1])
             elif first == "tips" and len(cells) > 1 and tips_total == 0:
                 tips_total = _parse_money(cells[1])
             elif first == "gratuity" and len(cells) > 1 and grat_total == 0:
                 grat_total = _parse_money(cells[1])
             elif "payment" in s_lower and first == "total" and len(cells) >= 2:
-                net_deposits = _parse_money(cells[-1])
+                val = _parse_money(cells[-1])
+                if val > net_deposits:
+                    net_deposits = val
 
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
 
     combined_tips = tips_total + grat_total
-    if net_deposits == 0:
+    if net_deposits < gross_sales:
         net_deposits = gross_sales - discounts + tax_total + combined_tips
 
     return {
@@ -874,6 +876,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         "adjustment_total": 0.0,
     }
 
+
 def _parse_ubereats_pdf(raw: bytes) -> dict:
     """Parses individual weekly payout pages (Pages 2+) from multi-page Uber Eats PDF statements."""
     reader = PdfReader(io.BytesIO(raw))
@@ -889,15 +892,22 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
 
     for page in payout_pages:
         txt = page.extract_text() or ""
-        m_payout = re.search(r"Total\s+payout[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
-        # Weekly pages use "Gross sales" or "Food sales"
+        # Match payout pages by "Payout period" or "Marketplace fee" + dollar amounts
+        m_fee = re.search(r"Marketplace\s+fee[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
+        m_payout = re.search(r"(?:Total\s+payout|Net\s+payout|Payout\s+total)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        if not m_fee and not m_payout:
+            continue
+
         m_food = re.search(r"(?:Gross\s+sales|Food\s+sales)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
-        if not m_payout or not m_food:
+        if not m_food:
             continue
 
         pages_matched += 1
-        net_payout += _parse_money(m_payout.group(1))
         gross += _parse_money(m_food.group(1))
+        if m_fee:
+            fees += _parse_money(m_fee.group(1))
+        if m_payout:
+            net_payout += _parse_money(m_payout.group(1))
 
         m_other = re.search(r"Other\s+(?:charges|sales)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
         if m_other:
@@ -907,16 +917,15 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
         if m_tax:
             tax += _parse_money(m_tax.group(1))
 
-        m_fee = re.search(r"Marketplace\s+fee[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
-        if m_fee:
-            fees += _parse_money(m_fee.group(1))
-
         m_fee_tax = re.search(r"(?:Tax\s+on\s+marketplace\s+fee|GST\s+on\s+(?:marketplace\s+)?fee)[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
         if m_fee_tax:
             fee_tax += _parse_money(m_fee_tax.group(1))
 
     if pages_matched == 0:
         raise ValueError("Could not extract weekly payout summaries from this Uber Eats PDF.")
+
+    if net_payout == 0:
+        net_payout = gross + other + tax - fees - fee_tax
 
     return {
         "rows_parsed": pages_matched,
