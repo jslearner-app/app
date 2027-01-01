@@ -817,7 +817,7 @@ def _parse_money(text: str) -> Decimal:
         return Decimal("0")
 
 def _parse_toast_xlsx(raw: bytes) -> dict:
-    """Extracts exact Toast Sales Summary categories, discounts, tender splits, GST, and tips (ignoring % columns)."""
+    """Extracts exact Toast Sales Summary categories, discounts, tender splits, GST, and tips."""
     wb = pd.ExcelFile(io.BytesIO(raw))
 
     gross_sales = Decimal("0")
@@ -832,10 +832,9 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
 
     for sheet in wb.sheet_names:
         df = wb.parse(sheet, header=None).fillna("")
-        s_lower = sheet.lower()
+        s_lower = sheet.strip().lower()
 
         for _, row in df.iterrows():
-            # Exclude empty cells AND percentage cells (e.g., "73.70%") so they never get parsed as dollars
             cells = [str(c).strip() for c in row.tolist() if str(c).strip() != "" and "%" not in str(c)]
             if not cells:
                 continue
@@ -845,7 +844,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
             if m_dt:
                 statement_date = m_dt.group(2)
 
-            if "revenue" in s_lower or "net sales" in s_lower:
+            if s_lower in ("revenue summary", "net sales summary", "all data"):
                 if first == "gross sales" and len(cells) > 1 and gross_sales == 0:
                     gross_sales = _parse_money(cells[1])
                 elif first in ("discounts", "discount", "total discounts") and len(cells) > 1 and discounts == 0:
@@ -857,14 +856,12 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
                 elif first in ("gratuity", "gratuities", "total gratuity") and len(cells) > 1 and grat_total == 0:
                     grat_total = _parse_money(cells[1])
 
-            elif "category" in s_lower and first not in ("sales category", "total") and len(cells) >= 3:
-                # Toast Sales category summary: [Category, Items, Gross sales, Discounts, Net sales, ...]
+            elif s_lower == "sales category summary" and first not in ("sales category", "total") and len(cells) >= 3:
                 amt = _parse_money(cells[2])
                 if amt > 0:
                     categories[cells[0]] = amt
 
-            elif "payment" in s_lower and first not in ("payment type", "total", "credit/debit") and len(cells) >= 2:
-                # Last non-percentage column is the dollar Total (Amount + Tips + Gratuity)
+            elif s_lower == "payments summary" and first not in ("payment type", "total", "credit/debit") and len(cells) >= 2:
                 amt = _parse_money(cells[-1])
                 if amt <= 0:
                     continue
@@ -914,7 +911,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     if cash_paid_out > 0:
         custom_lines.append({"date": statement_date, "account": "Cash Clearing / Till Drawer", "debit": 0.0, "credit": float(cash_paid_out), "memo": "Cash drawer offset for tips paid out"})
 
-    net_clearing = tenders["card"] + tenders["uber"] + tenders["cash"] if any(tenders.values()) else (gross_sales - discounts + tax_total + combined_tips)
+    net_clearing = tenders["card"] + tenders["uber"] + tenders["cash"] - cash_paid_out if any(tenders.values()) else (gross_sales - discounts + tax_total + combined_tips)
 
     return {
         "rows_parsed": len(wb.sheet_names),
