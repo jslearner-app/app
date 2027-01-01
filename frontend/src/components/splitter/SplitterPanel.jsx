@@ -96,12 +96,13 @@ export const SplitterPanel = ({ clients, onConverted }) => {
         )}
         {!payout && (
           <div>
-            <FileDropzone accept=".csv" title="Drop platform payout CSV" hint="Toast, DoorDash, UberEats, Shopify, Stripe or LawPay export" onFile={setFile} selectedName={file?.name} testId="payout-upload-dropzone" />
+            <FileDropzone accept=".csv,.xlsx,.xls,.pdf" title="Drop platform payout CSV, Excel, or PDF" hint="Toast, DoorDash, UberEats, Shopify, Stripe or LawPay export" onFile={setFile} selectedName={file?.name} testId="payout-upload-dropzone" />
             <IsolationBadge testId="splitter-isolation-badge" />
             <button onClick={sample} className="mt-3 text-xs font-medium text-emerald-400 hover:text-emerald-300" data-testid="download-sample-csv-button">
               Download a sample {meta.name} CSV
             </button>
           </div>
+
         )}
         {payout ? (
           <Button variant="outline" onClick={reset} className="w-full h-11 border-slate-700 bg-transparent text-slate-200 hover:bg-slate-800" data-testid="split-another-button">
