@@ -817,7 +817,7 @@ def _parse_money(text: str) -> Decimal:
         return Decimal("0")
 
 def _parse_toast_xlsx(raw: bytes) -> dict:
-    """Extracts full Toast Sales Summary categories, discounts, tender splits, GST, and tips."""
+    """Extracts exact Toast Sales Summary categories, discounts, tender splits, GST, and tips (ignoring % columns)."""
     wb = pd.ExcelFile(io.BytesIO(raw))
 
     gross_sales = Decimal("0")
@@ -829,38 +829,42 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
 
     categories = {}
     tenders = {"card": Decimal("0"), "uber": Decimal("0"), "cash": Decimal("0"), "gift": Decimal("0"), "voucher": Decimal("0")}
-    cash_paid_out = Decimal("0")
 
     for sheet in wb.sheet_names:
         df = wb.parse(sheet, header=None).fillna("")
         s_lower = sheet.lower()
 
         for _, row in df.iterrows():
-            cells = [str(c).strip() for c in row.tolist() if str(c).strip() != ""]
+            # Exclude empty cells AND percentage cells (e.g., "73.70%") so they never get parsed as dollars
+            cells = [str(c).strip() for c in row.tolist() if str(c).strip() != "" and "%" not in str(c)]
             if not cells:
                 continue
             first = cells[0].lower()
 
-            # Capture statement end date if present (e.g., 2026-10-01 - 2026-10-31)
             m_dt = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:-|to)\s*(\d{4}-\d{2}-\d{2})", " ".join(cells))
             if m_dt:
                 statement_date = m_dt.group(2)
 
-            if first == "gross sales" and len(cells) > 1 and gross_sales == 0:
-                gross_sales = _parse_money(cells[1])
-            elif first in ("discounts", "discount", "total discounts") and len(cells) > 1 and discounts == 0:
-                discounts = abs(_parse_money(cells[1]))
-            elif first in ("tax", "taxes", "gst", "total tax") and len(cells) > 1 and tax_total == 0:
-                tax_total = _parse_money(cells[1])
-            elif first in ("tips", "total tips") and len(cells) > 1 and tips_total == 0:
-                tips_total = _parse_money(cells[1])
-            elif first in ("gratuity", "gratuities", "total gratuity") and len(cells) > 1 and grat_total == 0:
-                grat_total = _parse_money(cells[1])
+            if "revenue" in s_lower or "net sales" in s_lower:
+                if first == "gross sales" and len(cells) > 1 and gross_sales == 0:
+                    gross_sales = _parse_money(cells[1])
+                elif first in ("discounts", "discount", "total discounts") and len(cells) > 1 and discounts == 0:
+                    discounts = abs(_parse_money(cells[1]))
+                elif first in ("tax", "taxes", "gst", "total tax") and len(cells) > 1 and tax_total == 0:
+                    tax_total = _parse_money(cells[1])
+                elif first in ("tips", "total tips") and len(cells) > 1 and tips_total == 0:
+                    tips_total = _parse_money(cells[1])
+                elif first in ("gratuity", "gratuities", "total gratuity") and len(cells) > 1 and grat_total == 0:
+                    grat_total = _parse_money(cells[1])
+
             elif "category" in s_lower and first not in ("sales category", "total") and len(cells) >= 3:
-                amt = _parse_money(cells[2]) if len(cells) > 2 else _parse_money(cells[1])
+                # Toast Sales category summary: [Category, Items, Gross sales, Discounts, Net sales, ...]
+                amt = _parse_money(cells[2])
                 if amt > 0:
                     categories[cells[0]] = amt
-            elif "payment" in s_lower and first not in ("payment type", "total") and len(cells) >= 2:
+
+            elif "payment" in s_lower and first not in ("payment type", "total", "credit/debit") and len(cells) >= 2:
+                # Last non-percentage column is the dollar Total (Amount + Tips + Gratuity)
                 amt = _parse_money(cells[-1])
                 if amt <= 0:
                     continue
@@ -872,20 +876,16 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
                     tenders["gift"] += amt
                 elif "voucher" in first or "promo" in first:
                     tenders["voucher"] += amt
-                else:
+                elif first in ("interac", "mastercard", "visa", "amex", "discover", "debit", "credit"):
                     tenders["card"] += amt
-            elif "cash" in s_lower and ("tips paid" in first or "cash out" in first or "payout" in first) and len(cells) >= 2:
-                cash_paid_out = abs(_parse_money(cells[-1]))
 
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
 
     combined_tips = tips_total + grat_total
-    if cash_paid_out == 0 and tenders["cash"] > 0:
-        cash_paid_out = combined_tips
+    cash_paid_out = combined_tips if tenders["cash"] > 0 else Decimal("0")
 
     custom_lines = []
-    # Debits: Tender Clearing & Discounts
     if tenders["card"] > 0:
         custom_lines.append({"date": statement_date, "account": "Card Processor Clearing", "debit": float(tenders["card"]), "credit": 0.0, "memo": "Interac / Visa / Mastercard batches (incl. GST & tips)"})
     if tenders["uber"] > 0:
@@ -901,8 +901,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     if cash_paid_out > 0:
         custom_lines.append({"date": statement_date, "account": "Employee Tips Payable", "debit": float(cash_paid_out), "credit": 0.0, "memo": "Tips & gratuities paid out from cash drawer"})
 
-    # Credits: Sales Categories, GST, Tips & Cash Drawer Offset
-    if categories:
+    if categories and d2(sum(categories.values())) == gross_sales:
         for cat_name, cat_amt in categories.items():
             custom_lines.append({"date": statement_date, "account": f"Gross Sales - {cat_name}", "debit": 0.0, "credit": float(cat_amt), "memo": f"Gross {cat_name.lower()} sales"})
     else:
@@ -979,14 +978,21 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
         if abs(page_net - (page_food + page_other + page_tax - page_fee - page_fee_tax)) > Decimal("1.00"):
             page_net = page_food + page_other + page_tax - page_fee - page_fee_tax
 
-        # Extract payout date (e.g., Oct 05, 2026)
+                # Extract payout date (either explicit Payout date or Sunday period end + 1 day = Monday deposit)
         p_date = date.today().strftime("%Y-%m-%d")
         m_pdate = re.search(r"(?:Payout\s+date|Initiated\s+on|Paid\s+on)[^\w]*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})", txt, re.I)
+        m_period = re.search(r"(?:Oct|Sep|Nov|Dec|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug)[a-z]*\s+\d{1,2}\s*[-–]\s*([A-Za-z]+\s+\d{1,2},?\s+\d{4})", txt, re.I)
         if m_pdate:
             try:
                 p_date = pd.to_datetime(m_pdate.group(1)).strftime("%Y-%m-%d")
             except Exception:
                 pass
+        elif m_period:
+            try:
+                p_date = (pd.to_datetime(m_period.group(1)) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+            except Exception:
+                pass
+
 
         pages_matched += 1
         gross += page_food
@@ -1255,13 +1261,29 @@ def build_ledger(
 
 
 def net_variance(file_net_total, ledger: dict):
-    """Compares the file's reported net payout with the cash deposit line of the journal entry."""
+    """Compares the file's reported net payout with all cash/tender clearing lines of the journal entry."""
     if file_net_total is None:
         return None
-    file_net, calculated = d2(file_net_total), d2(ledger["lines"][0]["debit"])
+    clearing_accounts = {
+        "Bank Clearing Account",
+        "Card Processor Clearing",
+        "Uber Eats Clearing Account",
+        "Cash Clearing / Till Drawer",
+    }
+    clearing_lines = [x for x in ledger["lines"] if x["account"] in clearing_accounts]
+    if clearing_lines:
+        calculated = d2(sum((d2(x["debit"]) - d2(x["credit"]) for x in clearing_lines), Decimal("0")))
+    else:
+        calculated = d2(ledger["lines"][0]["debit"])
+    file_net = d2(file_net_total)
     diff = file_net - calculated
-    return {"file_net": float(file_net), "calculated_net": float(calculated),
-            "difference": float(diff), "flagged": diff != 0}
+    return {
+        "file_net": float(file_net),
+        "calculated_net": float(calculated),
+        "difference": float(diff),
+        "flagged": diff != 0,
+    }
+
 
 
 def ledger_to_qbo_csv(payout: dict) -> bytes:
