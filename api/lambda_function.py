@@ -817,7 +817,7 @@ def _parse_money(text: str) -> Decimal:
         return Decimal("0")
 
 def _parse_toast_xlsx(raw: bytes) -> dict:
-    """Scans all tabs of a Toast Sales Summary .xlsx workbook for exact Revenue, Discounts, Tax, Tips & Payments."""
+    """Extracts full Toast Sales Summary categories, discounts, tender splits, GST, and tips."""
     wb = pd.ExcelFile(io.BytesIO(raw))
 
     gross_sales = Decimal("0")
@@ -825,7 +825,11 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     tax_total = Decimal("0")
     tips_total = Decimal("0")
     grat_total = Decimal("0")
-    net_deposits = Decimal("0")
+    statement_date = date.today().strftime("%Y-%m-%d")
+
+    categories = {}
+    tenders = {"card": Decimal("0"), "uber": Decimal("0"), "cash": Decimal("0"), "gift": Decimal("0"), "voucher": Decimal("0")}
+    cash_paid_out = Decimal("0")
 
     for sheet in wb.sheet_names:
         df = wb.parse(sheet, header=None).fillna("")
@@ -837,6 +841,11 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
                 continue
             first = cells[0].lower()
 
+            # Capture statement end date if present (e.g., 2026-10-01 - 2026-10-31)
+            m_dt = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:-|to)\s*(\d{4}-\d{2}-\d{2})", " ".join(cells))
+            if m_dt:
+                statement_date = m_dt.group(2)
+
             if first == "gross sales" and len(cells) > 1 and gross_sales == 0:
                 gross_sales = _parse_money(cells[1])
             elif first in ("discounts", "discount", "total discounts") and len(cells) > 1 and discounts == 0:
@@ -847,18 +856,66 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
                 tips_total = _parse_money(cells[1])
             elif first in ("gratuity", "gratuities", "total gratuity") and len(cells) > 1 and grat_total == 0:
                 grat_total = _parse_money(cells[1])
-            elif "payment" in s_lower and first == "total" and len(cells) >= 2:
-                val = _parse_money(cells[-1])
-                if val > net_deposits:
-                    net_deposits = val
+            elif "category" in s_lower and first not in ("sales category", "total") and len(cells) >= 3:
+                amt = _parse_money(cells[2]) if len(cells) > 2 else _parse_money(cells[1])
+                if amt > 0:
+                    categories[cells[0]] = amt
+            elif "payment" in s_lower and first not in ("payment type", "total") and len(cells) >= 2:
+                amt = _parse_money(cells[-1])
+                if amt <= 0:
+                    continue
+                if "uber" in first:
+                    tenders["uber"] += amt
+                elif "cash" in first:
+                    tenders["cash"] += amt
+                elif "gift" in first:
+                    tenders["gift"] += amt
+                elif "voucher" in first or "promo" in first:
+                    tenders["voucher"] += amt
+                else:
+                    tenders["card"] += amt
+            elif "cash" in s_lower and ("tips paid" in first or "cash out" in first or "payout" in first) and len(cells) >= 2:
+                cash_paid_out = abs(_parse_money(cells[-1]))
 
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
 
     combined_tips = tips_total + grat_total
-    expected_net = gross_sales - discounts + tax_total + combined_tips
-    if net_deposits < gross_sales * Decimal("0.5"):
-        net_deposits = expected_net
+    if cash_paid_out == 0 and tenders["cash"] > 0:
+        cash_paid_out = combined_tips
+
+    custom_lines = []
+    # Debits: Tender Clearing & Discounts
+    if tenders["card"] > 0:
+        custom_lines.append({"date": statement_date, "account": "Card Processor Clearing", "debit": float(tenders["card"]), "credit": 0.0, "memo": "Interac / Visa / Mastercard batches (incl. GST & tips)"})
+    if tenders["uber"] > 0:
+        custom_lines.append({"date": statement_date, "account": "Uber Eats Clearing Account", "debit": float(tenders["uber"]), "credit": 0.0, "memo": "POS-integrated Uber Eats orders (incl. GST)"})
+    if tenders["cash"] > 0:
+        custom_lines.append({"date": statement_date, "account": "Cash Clearing / Till Drawer", "debit": float(tenders["cash"]), "credit": 0.0, "memo": "Cash collected at register"})
+    if tenders["gift"] > 0:
+        custom_lines.append({"date": statement_date, "account": "Gift Card Liability", "debit": float(tenders["gift"]), "credit": 0.0, "memo": "Gift card redemptions"})
+    if tenders["voucher"] > 0:
+        custom_lines.append({"date": statement_date, "account": "Merchant-Funded Promotions", "debit": float(tenders["voucher"]), "credit": 0.0, "memo": "Promotional vouchers redeemed"})
+    if discounts > 0:
+        custom_lines.append({"date": statement_date, "account": "Delivery Refunds & Comps", "debit": float(discounts), "credit": 0.0, "memo": "Sales discounts, promos & staff meals"})
+    if cash_paid_out > 0:
+        custom_lines.append({"date": statement_date, "account": "Employee Tips Payable", "debit": float(cash_paid_out), "credit": 0.0, "memo": "Tips & gratuities paid out from cash drawer"})
+
+    # Credits: Sales Categories, GST, Tips & Cash Drawer Offset
+    if categories:
+        for cat_name, cat_amt in categories.items():
+            custom_lines.append({"date": statement_date, "account": f"Gross Sales - {cat_name}", "debit": 0.0, "credit": float(cat_amt), "memo": f"Gross {cat_name.lower()} sales"})
+    else:
+        custom_lines.append({"date": statement_date, "account": "Gross Sales Revenue", "debit": 0.0, "credit": float(gross_sales), "memo": "Total gross sales"})
+
+    if tax_total > 0:
+        custom_lines.append({"date": statement_date, "account": "Sales Tax Payable", "debit": 0.0, "credit": float(tax_total), "memo": "Sales tax / GST collected"})
+    if combined_tips > 0:
+        custom_lines.append({"date": statement_date, "account": "Employee Tips Payable", "debit": 0.0, "credit": float(combined_tips), "memo": "Customer tips & gratuities liability"})
+    if cash_paid_out > 0:
+        custom_lines.append({"date": statement_date, "account": "Cash Clearing / Till Drawer", "debit": 0.0, "credit": float(cash_paid_out), "memo": "Cash drawer offset for tips paid out"})
+
+    net_clearing = tenders["card"] + tenders["uber"] + tenders["cash"] if any(tenders.values()) else (gross_sales - discounts + tax_total + combined_tips)
 
     return {
         "rows_parsed": len(wb.sheet_names),
@@ -866,7 +923,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         "net_column": "Payments Total (Toast Excel)",
         "gross_total": float(gross_sales),
         "refund_total": float(discounts),
-        "file_net_total": float(net_deposits),
+        "file_net_total": float(net_clearing),
         "fee_column": None,
         "fee_total": 0.0,
         "fee_line_items": 0,
@@ -875,11 +932,11 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         "promo_total": 0.0,
         "tax_total": float(tax_total),
         "adjustment_total": 0.0,
+        "custom_lines": custom_lines if any(tenders.values()) else None,
     }
 
-
 def _parse_ubereats_pdf(raw: bytes) -> dict:
-    """Parses individual weekly payout pages (Pages 2+) from multi-page Uber Eats PDF statements."""
+    """Extracts each weekly payout page separately with exact deposit date, pre-tax sales, fees & recoverable fee GST."""
     reader = PdfReader(io.BytesIO(raw))
     payout_pages = reader.pages[1:] if len(reader.pages) > 1 else reader.pages
 
@@ -890,6 +947,7 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
     fee_tax = Decimal("0")
     net_payout = Decimal("0")
     pages_matched = 0
+    custom_lines = []
 
     for page in payout_pages:
         txt = page.extract_text() or ""
@@ -897,7 +955,6 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
         if not m_fee:
             continue
 
-        # Match pre-tax Food sales first so tax isn't double-counted
         m_food = re.search(r"Food\s+sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
         m_tax = re.search(r"(?:Tax\s+on\s+(?:food\s+)?sales|GST\s+(?:collected|on\s+sales))[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
         m_other = re.search(r"Other\s+(?:charges|sales)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
@@ -911,30 +968,44 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
             m_gross = re.search(r"Gross\s+sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
             if not m_gross:
                 continue
-            raw_gross = _parse_money(m_gross.group(1))
-            # On Uber Eats weekly pages, "Gross sales" includes food + other + tax
-            page_food = max(Decimal("0"), raw_gross - page_tax - page_other)
+            page_food = max(Decimal("0"), _parse_money(m_gross.group(1)) - page_tax - page_other)
+
+        page_fee = _parse_money(m_fee.group(1))
+        m_fee_tax = re.search(r"(?:Tax\s+on\s+marketplace\s+fee|GST\s+on\s+(?:marketplace\s+)?fee)[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
+        page_fee_tax = _parse_money(m_fee_tax.group(1)) if m_fee_tax else Decimal("0")
+
+        m_payout = re.search(r"(?:Total\s+payout|Payout\s+total|Total\s+deposited|Net\s+payout)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        page_net = _parse_money(m_payout.group(1)) if m_payout else (page_food + page_other + page_tax - page_fee - page_fee_tax)
+        if abs(page_net - (page_food + page_other + page_tax - page_fee - page_fee_tax)) > Decimal("1.00"):
+            page_net = page_food + page_other + page_tax - page_fee - page_fee_tax
+
+        # Extract payout date (e.g., Oct 05, 2026)
+        p_date = date.today().strftime("%Y-%m-%d")
+        m_pdate = re.search(r"(?:Payout\s+date|Initiated\s+on|Paid\s+on)[^\w]*([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})", txt, re.I)
+        if m_pdate:
+            try:
+                p_date = pd.to_datetime(m_pdate.group(1)).strftime("%Y-%m-%d")
+            except Exception:
+                pass
 
         pages_matched += 1
         gross += page_food
         other += page_other
         tax += page_tax
-        fees += _parse_money(m_fee.group(1))
+        fees += page_fee
+        fee_tax += page_fee_tax
+        net_payout += page_net
 
-        m_fee_tax = re.search(r"(?:Tax\s+on\s+marketplace\s+fee|GST\s+on\s+(?:marketplace\s+)?fee)[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
-        if m_fee_tax:
-            fee_tax += _parse_money(m_fee_tax.group(1))
-
-        m_payout = re.search(r"(?:Total\s+payout|Payout\s+total|Total\s+deposited|Net\s+payout)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
-        if m_payout:
-            net_payout += _parse_money(m_payout.group(1))
+        custom_lines.extend([
+            {"date": p_date, "account": "Bank Clearing Account", "debit": float(page_net), "credit": 0.0, "memo": f"Uber Eats net payout ({p_date})"},
+            {"date": p_date, "account": "Delivery Commissions Expense", "debit": float(page_fee), "credit": 0.0, "memo": "Uber Eats marketplace commission"},
+            {"date": p_date, "account": "GST Paid on Fees (ITC)", "debit": float(page_fee_tax), "credit": 0.0, "memo": "Recoverable GST/tax on marketplace fee"},
+            {"date": p_date, "account": "Gross Sales Revenue", "debit": 0.0, "credit": float(page_food + page_other), "memo": "Gross food & other sales"},
+            {"date": p_date, "account": "Sales Tax Payable", "debit": 0.0, "credit": float(page_tax), "memo": "Sales tax / GST collected on orders"},
+        ])
 
     if pages_matched == 0:
         raise ValueError("Could not extract weekly payout summaries from this Uber Eats PDF.")
-
-    calculated_net = gross + other + tax - fees - fee_tax
-    if net_payout == 0 or abs(net_payout - calculated_net) > Decimal("1.00"):
-        net_payout = calculated_net
 
     return {
         "rows_parsed": pages_matched,
@@ -951,7 +1022,9 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
         "promo_total": 0.0,
         "tax_total": float(tax),
         "adjustment_total": float(fee_tax),
+        "custom_lines": custom_lines,
     }
+
 
 
 def parse_platform_csv(raw: bytes, platform: str = "", filename: str = "") -> dict:
