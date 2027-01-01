@@ -892,22 +892,20 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
 
     for page in payout_pages:
         txt = page.extract_text() or ""
-        # Match payout pages by "Payout period" or "Marketplace fee" + dollar amounts
         m_fee = re.search(r"Marketplace\s+fee[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
-        m_payout = re.search(r"(?:Total\s+payout|Net\s+payout|Payout\s+total)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
-        if not m_fee and not m_payout:
+        if not m_fee:
             continue
 
-        m_food = re.search(r"(?:Gross\s+sales|Food\s+sales)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        # Prefer "Food sales" (pre-tax) over "Gross sales" (which includes tax on Uber Eats PDFs)
+        m_food = re.search(r"Food\s+sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        if not m_food:
+            m_food = re.search(r"Gross\s+sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
         if not m_food:
             continue
 
         pages_matched += 1
         gross += _parse_money(m_food.group(1))
-        if m_fee:
-            fees += _parse_money(m_fee.group(1))
-        if m_payout:
-            net_payout += _parse_money(m_payout.group(1))
+        fees += _parse_money(m_fee.group(1))
 
         m_other = re.search(r"Other\s+(?:charges|sales)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
         if m_other:
@@ -921,11 +919,18 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
         if m_fee_tax:
             fee_tax += _parse_money(m_fee_tax.group(1))
 
+        # Match the bottom payout total line (Total payout / Payout total / Total deposited)
+        m_payout = re.search(r"(?:Total\s+payout|Payout\s+total|Total\s+deposited|Net\s+payout)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        if m_payout:
+            net_payout += _parse_money(m_payout.group(1))
+
     if pages_matched == 0:
         raise ValueError("Could not extract weekly payout summaries from this Uber Eats PDF.")
 
-    if net_payout == 0:
-        net_payout = gross + other + tax - fees - fee_tax
+    # Derive exact net payout if the PDF label uses a regional variation
+    calculated_net = gross + other + tax - fees - fee_tax
+    if net_payout == 0 or abs(net_payout - calculated_net) > Decimal("1.00"):
+        net_payout = calculated_net
 
     return {
         "rows_parsed": pages_matched,
