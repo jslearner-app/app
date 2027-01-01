@@ -6,14 +6,17 @@ export const FileDropzone = ({ accept, title, hint, onFile, disabled, testId, se
   const inputRef = useRef(null);
   const [active, setActive] = useState(false);
 
-  const handle = (file) => {
+    const handle = (file) => {
     if (!file || disabled) return;
-    if (!file.name.toLowerCase().endsWith(accept)) {
-      toast.error(`Please upload a ${accept.toUpperCase().slice(1)} file`);
+    const allowed = accept.split(",").map((ext) => ext.trim().toLowerCase());
+    if (!allowed.some((ext) => file.name.toLowerCase().endsWith(ext))) {
+      const label = allowed.map((ext) => ext.replace(/^\./, "").toUpperCase()).join(", ");
+      toast.error(`Please upload a ${label} file`);
       return;
     }
     onFile(file);
   };
+
 
   return (
     <div
