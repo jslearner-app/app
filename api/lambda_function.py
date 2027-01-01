@@ -817,7 +817,7 @@ def _parse_money(text: str) -> Decimal:
         return Decimal("0")
 
 def _parse_toast_xlsx(raw: bytes) -> dict:
-    """Scans all tabs of a Toast Sales Summary .xlsx workbook for Revenue & Payments totals."""
+    """Scans all tabs of a Toast Sales Summary .xlsx workbook for exact Revenue, Discounts, Tax, Tips & Payments."""
     wb = pd.ExcelFile(io.BytesIO(raw))
 
     gross_sales = Decimal("0")
@@ -839,13 +839,13 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
 
             if first == "gross sales" and len(cells) > 1 and gross_sales == 0:
                 gross_sales = _parse_money(cells[1])
-            elif first in ("discounts", "discount") and len(cells) > 1 and discounts == 0:
+            elif first in ("discounts", "discount", "total discounts") and len(cells) > 1 and discounts == 0:
                 discounts = abs(_parse_money(cells[1]))
-            elif first in ("tax", "taxes", "gst") and len(cells) > 1 and tax_total == 0:
+            elif first in ("tax", "taxes", "gst", "total tax") and len(cells) > 1 and tax_total == 0:
                 tax_total = _parse_money(cells[1])
-            elif first == "tips" and len(cells) > 1 and tips_total == 0:
+            elif first in ("tips", "total tips") and len(cells) > 1 and tips_total == 0:
                 tips_total = _parse_money(cells[1])
-            elif first == "gratuity" and len(cells) > 1 and grat_total == 0:
+            elif first in ("gratuity", "gratuities", "total gratuity") and len(cells) > 1 and grat_total == 0:
                 grat_total = _parse_money(cells[1])
             elif "payment" in s_lower and first == "total" and len(cells) >= 2:
                 val = _parse_money(cells[-1])
@@ -856,8 +856,9 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
 
     combined_tips = tips_total + grat_total
-    if net_deposits < gross_sales:
-        net_deposits = gross_sales - discounts + tax_total + combined_tips
+    expected_net = gross_sales - discounts + tax_total + combined_tips
+    if net_deposits < gross_sales * Decimal("0.5"):
+        net_deposits = expected_net
 
     return {
         "rows_parsed": len(wb.sheet_names),
@@ -896,30 +897,34 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
         if not m_fee:
             continue
 
-        # Prefer "Food sales" (pre-tax) over "Gross sales" (which includes tax on Uber Eats PDFs)
+        # Match pre-tax Food sales first so tax isn't double-counted
         m_food = re.search(r"Food\s+sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
-        if not m_food:
-            m_food = re.search(r"Gross\s+sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
-        if not m_food:
-            continue
+        m_tax = re.search(r"(?:Tax\s+on\s+(?:food\s+)?sales|GST\s+(?:collected|on\s+sales))[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        m_other = re.search(r"Other\s+(?:charges|sales)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+
+        page_tax = _parse_money(m_tax.group(1)) if m_tax else Decimal("0")
+        page_other = _parse_money(m_other.group(1)) if m_other else Decimal("0")
+
+        if m_food:
+            page_food = _parse_money(m_food.group(1))
+        else:
+            m_gross = re.search(r"Gross\s+sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+            if not m_gross:
+                continue
+            raw_gross = _parse_money(m_gross.group(1))
+            # On Uber Eats weekly pages, "Gross sales" includes food + other + tax
+            page_food = max(Decimal("0"), raw_gross - page_tax - page_other)
 
         pages_matched += 1
-        gross += _parse_money(m_food.group(1))
+        gross += page_food
+        other += page_other
+        tax += page_tax
         fees += _parse_money(m_fee.group(1))
-
-        m_other = re.search(r"Other\s+(?:charges|sales)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
-        if m_other:
-            other += _parse_money(m_other.group(1))
-
-        m_tax = re.search(r"(?:Tax\s+on\s+(?:food\s+)?sales|GST\s+(?:collected|on\s+sales))[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
-        if m_tax:
-            tax += _parse_money(m_tax.group(1))
 
         m_fee_tax = re.search(r"(?:Tax\s+on\s+marketplace\s+fee|GST\s+on\s+(?:marketplace\s+)?fee)[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
         if m_fee_tax:
             fee_tax += _parse_money(m_fee_tax.group(1))
 
-        # Match the bottom payout total line (Total payout / Payout total / Total deposited)
         m_payout = re.search(r"(?:Total\s+payout|Payout\s+total|Total\s+deposited|Net\s+payout)[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
         if m_payout:
             net_payout += _parse_money(m_payout.group(1))
@@ -927,7 +932,6 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
     if pages_matched == 0:
         raise ValueError("Could not extract weekly payout summaries from this Uber Eats PDF.")
 
-    # Derive exact net payout if the PDF label uses a regional variation
     calculated_net = gross + other + tax - fees - fee_tax
     if net_payout == 0 or abs(net_payout - calculated_net) > Decimal("1.00"):
         net_payout = calculated_net
@@ -1198,6 +1202,35 @@ def ledger_to_qbo_csv(payout: dict) -> bytes:
         for line in payout["ledger"]["lines"]
     ]
     return pd.DataFrame(rows, columns=QBO_HEADERS).to_csv(index=False).encode("utf-8")
+
+XERO_JOURNAL_HEADERS = ["*Narration", "*Date", "Description", "*AccountCode", "*TaxRate", "*Amount"]
+
+XERO_ACCOUNT_CODES = {
+    "Bank Clearing Account": "105",
+    "Delivery Commissions Expense": "404",
+    "Merchant Processing Fees": "405",
+    "Merchant-Funded Promotions": "406",
+    "Delivery Error Adjustments": "407",
+    "Delivery Refunds & Comps": "408",
+    "Gross Sales Revenue": "200",
+    "Sales Tax Payable": "820",
+    "Employee Tips Payable": "825",
+}
+
+
+def ledger_to_xero_csv(payout: dict) -> bytes:
+    """Exports a balanced Xero Manual Journal CSV (Debits positive, Credits negative)."""
+    journal_date = date.today().strftime("%Y-%m-%d")
+    narration = safe_cell(f"{PLATFORM_NAMES.get(payout['platform'], payout['platform'])} payout split - {payout['filename']}")
+    rows = []
+    for line in payout["ledger"]["lines"]:
+        amt = d2(line["debit"]) - d2(line["credit"])
+        if amt == 0:
+            continue
+        code = XERO_ACCOUNT_CODES.get(line["account"], "200")
+        desc = safe_cell(f"{line['account']} — {line['memo']}")
+        rows.append([narration, journal_date, desc, code, "Tax Exempt (0%)", f"{amt:.2f}"])
+    return pd.DataFrame(rows, columns=XERO_JOURNAL_HEADERS).to_csv(index=False).encode("utf-8")
 
 
 # =====================================================================
@@ -1807,6 +1840,18 @@ async def sample_payout_csv(platform: str, user: dict = Depends(get_current_user
         raise HTTPException(status_code=404, detail="Unknown platform")
     return Response(SAMPLE_CSV[platform], media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="sample_{platform}_payout.csv"'})
+
+@app.get("/api/payouts/{payout_id}/export/xero")
+async def export_payout_xero(payout_id: str, user: dict = Depends(get_current_user)):
+    doc = await _owned_payout(user, payout_id)
+    csv_bytes = ledger_to_xero_csv(doc)
+    fname = f"xero_journal_{doc['platform']}_{doc['id'][-6:]}.csv"
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
 
 
 @app.post("/api/payouts")
