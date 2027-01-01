@@ -72,6 +72,7 @@ export const SplitterPanel = ({ clients, onConverted }) => {
   const reset = () => { setPayout(null); setFile(null); lastRate.current = null; };
   const sample = () => downloadFile(`/payouts/sample/${platform}`, `sample_${platform}_payout.csv`).catch((e) => toast.error(errMsg(e)));
   const qbo = () => downloadFile(`/payouts/${payout.id}/qbo`, `qbo_journal_${payout.platform}_${payout.id.slice(-6)}.csv`).catch((e) => toast.error(errMsg(e)));
+  const xero = () => downloadFile(`/payouts/${payout.id}/export/xero`, `xero_journal_${payout.platform}_${payout.id.slice(-6)}.csv`).catch((e) => toast.error(errMsg(e)));
 
   return (
     <div className="grid gap-6 xl:grid-cols-[380px_minmax(0,1fr)]" data-testid="splitter-panel">
@@ -129,9 +130,15 @@ export const SplitterPanel = ({ clients, onConverted }) => {
             </div>
             <VarianceNote variance={payout.net_variance} fileFees={platformMeta(payout.platform).fileFees} />
             <LedgerMatrix ledger={payout.ledger} />
-            <Button onClick={qbo} disabled={!payout.ledger.balanced} className="h-11 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold" data-testid="download-qbo-csv-button">
-              <Download className="h-4 w-4 mr-2" />Download QuickBooks Journal Entry CSV
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button onClick={qbo} disabled={!payout.ledger.balanced} className="h-11 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold" data-testid="download-qbo-csv-button">
+                <Download className="h-4 w-4 mr-2" />Download QuickBooks Journal Entry CSV
+              </Button>
+              <Button onClick={xero} disabled={!payout.ledger.balanced} variant="outline" className="h-11 border-sky-500/50 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 font-semibold" data-testid="download-xero-csv-button">
+                <Download className="h-4 w-4 mr-2" />Download Xero Manual Journal CSV
+              </Button>
+            </div>
+
           </>
         ) : (
           <div className="h-full min-h-[280px] rounded-xl border border-dashed border-slate-800 flex flex-col items-center justify-center text-center p-8" data-testid="ledger-empty-state">
