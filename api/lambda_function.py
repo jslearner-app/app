@@ -879,20 +879,26 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
 
-    combined_tips = tips_total + grat_total
+        combined_tips = tips_total + grat_total
+    has_tenders = sum(tenders.values()) > 0
     cash_paid_out = combined_tips if tenders["cash"] > 0 else Decimal("0")
 
     custom_lines = []
-    if tenders["card"] > 0:
-        custom_lines.append({"date": statement_date, "account": "Card Processor Clearing", "debit": float(tenders["card"]), "credit": 0.0, "memo": "Interac / Visa / Mastercard batches (incl. GST & tips)"})
-    if tenders["uber"] > 0:
-        custom_lines.append({"date": statement_date, "account": "Uber Eats Clearing Account", "debit": float(tenders["uber"]), "credit": 0.0, "memo": "POS-integrated Uber Eats orders (incl. GST)"})
-    if tenders["cash"] > 0:
-        custom_lines.append({"date": statement_date, "account": "Cash Clearing / Till Drawer", "debit": float(tenders["cash"]), "credit": 0.0, "memo": "Cash collected at register"})
-    if tenders["gift"] > 0:
-        custom_lines.append({"date": statement_date, "account": "Gift Card Liability", "debit": float(tenders["gift"]), "credit": 0.0, "memo": "Gift card redemptions"})
-    if tenders["voucher"] > 0:
-        custom_lines.append({"date": statement_date, "account": "Merchant-Funded Promotions", "debit": float(tenders["voucher"]), "credit": 0.0, "memo": "Promotional vouchers redeemed"})
+    if has_tenders:
+        if tenders["card"] > 0:
+            custom_lines.append({"date": statement_date, "account": "Card Processor Clearing", "debit": float(tenders["card"]), "credit": 0.0, "memo": "Interac / Visa / Mastercard batches (incl. GST & tips)"})
+        if tenders["uber"] > 0:
+            custom_lines.append({"date": statement_date, "account": "Uber Eats Clearing Account", "debit": float(tenders["uber"]), "credit": 0.0, "memo": "POS-integrated Uber Eats orders (incl. GST)"})
+        if tenders["cash"] > 0:
+            custom_lines.append({"date": statement_date, "account": "Cash Clearing / Till Drawer", "debit": float(tenders["cash"]), "credit": 0.0, "memo": "Cash collected at register"})
+        if tenders["gift"] > 0:
+            custom_lines.append({"date": statement_date, "account": "Gift Card Liability", "debit": float(tenders["gift"]), "credit": 0.0, "memo": "Gift card redemptions"})
+        if tenders["voucher"] > 0:
+            custom_lines.append({"date": statement_date, "account": "Merchant-Funded Promotions", "debit": float(tenders["voucher"]), "credit": 0.0, "memo": "Promotional vouchers redeemed"})
+    else:
+        expected_clearing = gross_sales - discounts + tax_total + combined_tips
+        custom_lines.append({"date": statement_date, "account": "Bank Clearing Account", "debit": float(expected_clearing), "credit": 0.0, "memo": "Total POS net sales, tax & tips collected"})
+
     if discounts > 0:
         custom_lines.append({"date": statement_date, "account": "Delivery Refunds & Comps", "debit": float(discounts), "credit": 0.0, "memo": "Sales discounts, promos & staff meals"})
     if cash_paid_out > 0:
@@ -911,7 +917,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     if cash_paid_out > 0:
         custom_lines.append({"date": statement_date, "account": "Cash Clearing / Till Drawer", "debit": 0.0, "credit": float(cash_paid_out), "memo": "Cash drawer offset for tips paid out"})
 
-    net_clearing = tenders["card"] + tenders["uber"] + tenders["cash"] - cash_paid_out if any(tenders.values()) else (gross_sales - discounts + tax_total + combined_tips)
+    net_clearing = (tenders["card"] + tenders["uber"] + tenders["cash"] - cash_paid_out) if has_tenders else (gross_sales - discounts + tax_total + combined_tips)
 
     return {
         "rows_parsed": len(wb.sheet_names),
@@ -928,8 +934,9 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         "promo_total": 0.0,
         "tax_total": float(tax_total),
         "adjustment_total": 0.0,
-        "custom_lines": custom_lines if any(tenders.values()) else None,
+        "custom_lines": custom_lines,
     }
+
 
 def _parse_ubereats_pdf(raw: bytes) -> dict:
     """Extracts each weekly payout page separately with exact deposit date, pre-tax sales, fees & recoverable fee GST."""
