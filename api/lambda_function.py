@@ -805,11 +805,137 @@ def _sum(series: pd.Series) -> Decimal:
 def effective_rate(gross_total: float, fee_total: float) -> float:
     return float(d2(Decimal(str(fee_total)) / Decimal(str(gross_total)) * 100)) if gross_total else 0.0
 
+def _parse_money(text: str) -> Decimal:
+    if not text:
+        return Decimal("0")
+    cleaned = str(text).strip().replace("$", "").replace(",", "")
+    if cleaned.startswith("(") and cleaned.endswith(")"):
+        cleaned = "-" + cleaned[1:-1]
+    try:
+        return d2(cleaned)
+    except Exception:
+        return Decimal("0")
 
-def parse_platform_csv(raw: bytes, platform: str = "") -> dict:
+def _parse_toast_xlsx(raw: bytes) -> dict:
+    """Parses multi-section Toast Sales Summary .xlsx spreadsheets."""
+    wb = pd.ExcelFile(io.BytesIO(raw))
+    sheet = "Sales summary" if "Sales summary" in wb.sheet_names else wb.sheet_names[0]
+    df = wb.parse(sheet, header=None).fillna("")
+
+    section = ""
+    gross_sales = Decimal("0")
+    discounts = Decimal("0")
+    tax_total = Decimal("0")
+    tips_total = Decimal("0")
+    grat_total = Decimal("0")
+    net_deposits = Decimal("0")
+
+    for _, row in df.iterrows():
+        cells = [str(c).strip() for c in row.tolist()]
+        first = cells[0].lower()
+        if not any(cells):
+            continue
+        if first in ("revenue summary", "net sales summary", "sales category summary",
+                     "payments summary", "cash summary", "void summary", "discount summary"):
+            section = first
+            continue
+
+        if section == "revenue summary":
+            if first == "gross sales" and len(cells) > 1:
+                gross_sales = _parse_money(cells[1])
+            elif first == "discounts" and len(cells) > 1:
+                discounts = abs(_parse_money(cells[1]))
+            elif first == "tax" and len(cells) > 1:
+                tax_total = _parse_money(cells[1])
+            elif first == "tips" and len(cells) > 1:
+                tips_total = _parse_money(cells[1])
+            elif first == "gratuity" and len(cells) > 1:
+                grat_total = _parse_money(cells[1])
+
+        elif section == "payments summary" and first == "total" and len(cells) > 5:
+            # Toast Payments Summary Total column includes Amount + Tips + Gratuity
+            net_deposits = _parse_money(cells[5])
+
+    if gross_sales == 0:
+        raise ValueError("Could not locate 'Gross sales' in Toast Excel summary.")
+
+    combined_tips = tips_total + grat_total
+    # If payments summary total wasn't found, derive net cash/clearing total
+    if net_deposits == 0:
+        net_deposits = gross_sales - discounts + tax_total + combined_tips
+
+    return {
+        "rows_parsed": int(len(df)),
+        "gross_column": "Gross sales (Excel)",
+        "net_column": "Payments Total (Excel)",
+        "gross_total": float(gross_sales),
+        "refund_total": float(discounts),
+        "file_net_total": float(net_deposits),
+        "fee_column": None,
+        "fee_total": 0.0,
+        "fee_line_items": 0,
+        "processing_fee_total": 0.0,
+        "tip_total": float(combined_tips),
+        "promo_total": 0.0,
+        "tax_total": float(tax_total),
+        "adjustment_total": 0.0,
+    }
+
+def _parse_ubereats_pdf(raw: bytes) -> dict:
+    """Extracts weekly payout summaries from multi-page Uber Eats PDF statements."""
+    reader = PdfReader(io.BytesIO(raw))
+    full_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+
+    # Match individual weekly payout blocks (Pages 2+): "Payout period" / "Gross sales" / "Marketplace fee" / "Total payout"
+    gross_matches = re.findall(r"(?:Food\s+sales|Gross\s+sales)[^\d\-$]*\$?([\d,]+\.\d{2})", full_text, re.I)
+    other_matches = re.findall(r"Other\s+charges[^\d\-$]*\$?([\d,]+\.\d{2})", full_text, re.I)
+    tax_matches = re.findall(r"(?:Tax\s+on\s+(?:food\s+)?sales|GST\s+collected)[^\d\-$]*\$?([\d,]+\.\d{2})", full_text, re.I)
+    fee_matches = re.findall(r"Marketplace\s+fee[^\d\-$]*-?\$?([\d,]+\.\d{2})", full_text, re.I)
+    fee_tax_matches = re.findall(r"(?:Tax\s+on\s+marketplace\s+fee|GST\s+on\s+fee)[^\d\-$]*-?\$?([\d,]+\.\d{2})", full_text, re.I)
+    payout_matches = re.findall(r"(?:Total\s+payout|Net\s+payout)[^\d\-$]*\$?([\d,]+\.\d{2})", full_text, re.I)
+
+    if not payout_matches or not gross_matches:
+        raise ValueError("Could not extract payout totals from this PDF. Please verify it is an Uber Eats payout statement.")
+
+    # Exclude Page 1 Consolidated Summary if multiple blocks exist (Pages 2..N are individual payouts)
+    idx_start = 1 if len(payout_matches) > 1 else 0
+
+    gross = sum((_parse_money(x) for x in gross_matches[idx_start:]), Decimal("0"))
+    other = sum((_parse_money(x) for x in other_matches[idx_start:]), Decimal("0"))
+    tax = sum((_parse_money(x) for x in tax_matches[idx_start:]), Decimal("0"))
+    fees = sum((_parse_money(x) for x in fee_matches[idx_start:]), Decimal("0"))
+    fee_tax = sum((_parse_money(x) for x in fee_tax_matches[idx_start:]), Decimal("0"))
+    net_payout = sum((_parse_money(x) for x in payout_matches[idx_start:]), Decimal("0"))
+
+    return {
+        "rows_parsed": len(payout_matches[idx_start:]),
+        "gross_column": "Uber Eats PDF Payouts",
+        "net_column": "Total payout (PDF)",
+        "gross_total": float(gross + other),
+        "refund_total": 0.0,
+        "file_net_total": float(net_payout),
+        "fee_column": "Marketplace fee (PDF)",
+        "fee_total": float(fees),
+        "fee_line_items": len(fee_matches[idx_start:]),
+        "processing_fee_total": 0.0,
+        "tip_total": 0.0,
+        "promo_total": 0.0,
+        "tax_total": float(tax),
+        "adjustment_total": float(fee_tax),
+    }
+
+
+def parse_platform_csv(raw: bytes, platform: str = "", filename: str = "") -> dict:
     """Detects gross, net, commissions, processing fees, tips, promos, sales tax, and adjustments."""
+    fname = (filename or "").lower()
+    if fname.endswith((".xlsx", ".xls")):
+        return _parse_toast_xlsx(raw)
+    if fname.endswith(".pdf"):
+        return _parse_ubereats_pdf(raw)
+
     try:
         df = pd.read_csv(io.BytesIO(raw), dtype=str, encoding_errors="replace")
+
     except Exception:
         raise ValueError("Could not read this file as CSV")
     if df.empty:
@@ -1670,7 +1796,7 @@ async def split_payout(
         raise HTTPException(status_code=400, detail="Commission rate must be between 0 and 100")
     raw = await _read_upload(file)
     try:
-        parsed = await run_in_threadpool(parse_platform_csv, raw, platform)
+            parsed = await run_in_threadpool(parse_platform_csv, raw, platform, file.filename)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if parsed.get("fee_total") is not None:
