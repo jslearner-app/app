@@ -817,9 +817,9 @@ def _parse_money(text: str) -> Decimal:
         return Decimal("0")
 
 def _parse_toast_xlsx(raw: bytes) -> dict:
-    """Parses multi-section Toast Sales Summary .xlsx spreadsheets."""
+    """Parses multi-section Toast Sales Summary .xlsx spreadsheets regardless of leading blank columns."""
     wb = pd.ExcelFile(io.BytesIO(raw))
-    sheet = "Sales summary" if "Sales summary" in wb.sheet_names else wb.sheet_names[0]
+    sheet = next((s for s in wb.sheet_names if "sales" in s.lower()), wb.sheet_names[0])
     df = wb.parse(sheet, header=None).fillna("")
 
     section = ""
@@ -831,16 +831,18 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     net_deposits = Decimal("0")
 
     for _, row in df.iterrows():
-        cells = [str(c).strip() for c in row.tolist()]
-        first = cells[0].lower()
-        if not any(cells):
+        # Strip empty cells so leading blank columns don't shift indexes
+        cells = [str(c).strip() for c in row.tolist() if str(c).strip() != ""]
+        if not cells:
             continue
-        if first in ("revenue summary", "net sales summary", "sales category summary",
-                     "payments summary", "cash summary", "void summary", "discount summary"):
+        first = cells[0].lower()
+
+        if any(k in first for k in ("revenue summary", "net sales summary", "sales category",
+                                    "payments summary", "cash summary", "void summary", "discount summary")):
             section = first
             continue
 
-        if section == "revenue summary":
+        if "revenue summary" in section or section == "":
             if first == "gross sales" and len(cells) > 1:
                 gross_sales = _parse_money(cells[1])
             elif first == "discounts" and len(cells) > 1:
@@ -852,22 +854,21 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
             elif first == "gratuity" and len(cells) > 1:
                 grat_total = _parse_money(cells[1])
 
-        elif section == "payments summary" and first == "total" and len(cells) > 5:
-            # Toast Payments Summary Total column includes Amount + Tips + Gratuity
-            net_deposits = _parse_money(cells[5])
+        if "payments summary" in section and first == "total" and len(cells) >= 2:
+            # Last numeric cell on the Payments Summary Total row is Total Payments (incl. tax & tips)
+            net_deposits = _parse_money(cells[-1])
 
     if gross_sales == 0:
-        raise ValueError("Could not locate 'Gross sales' in Toast Excel summary.")
+        raise ValueError(f"Could not locate 'Gross sales' in Toast Excel sheet '{sheet}'.")
 
     combined_tips = tips_total + grat_total
-    # If payments summary total wasn't found, derive net cash/clearing total
     if net_deposits == 0:
         net_deposits = gross_sales - discounts + tax_total + combined_tips
 
     return {
         "rows_parsed": int(len(df)),
-        "gross_column": "Gross sales (Excel)",
-        "net_column": "Payments Total (Excel)",
+        "gross_column": "Gross sales (Toast Excel)",
+        "net_column": "Payments Total (Toast Excel)",
         "gross_total": float(gross_sales),
         "refund_total": float(discounts),
         "file_net_total": float(net_deposits),
@@ -882,33 +883,52 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     }
 
 def _parse_ubereats_pdf(raw: bytes) -> dict:
-    """Extracts weekly payout summaries from multi-page Uber Eats PDF statements."""
+    """Parses individual weekly payout pages (Pages 2+) from multi-page Uber Eats PDF statements."""
     reader = PdfReader(io.BytesIO(raw))
-    full_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    # Skip Page 1 (Consolidated Monthly Summary) when multi-page statement has individual payout pages
+    payout_pages = reader.pages[1:] if len(reader.pages) > 1 else reader.pages
 
-    # Match individual weekly payout blocks (Pages 2+): "Payout period" / "Gross sales" / "Marketplace fee" / "Total payout"
-    gross_matches = re.findall(r"(?:Food\s+sales|Gross\s+sales)[^\d\-$]*\$?([\d,]+\.\d{2})", full_text, re.I)
-    other_matches = re.findall(r"Other\s+charges[^\d\-$]*\$?([\d,]+\.\d{2})", full_text, re.I)
-    tax_matches = re.findall(r"(?:Tax\s+on\s+(?:food\s+)?sales|GST\s+collected)[^\d\-$]*\$?([\d,]+\.\d{2})", full_text, re.I)
-    fee_matches = re.findall(r"Marketplace\s+fee[^\d\-$]*-?\$?([\d,]+\.\d{2})", full_text, re.I)
-    fee_tax_matches = re.findall(r"(?:Tax\s+on\s+marketplace\s+fee|GST\s+on\s+fee)[^\d\-$]*-?\$?([\d,]+\.\d{2})", full_text, re.I)
-    payout_matches = re.findall(r"(?:Total\s+payout|Net\s+payout)[^\d\-$]*\$?([\d,]+\.\d{2})", full_text, re.I)
+    gross = Decimal("0")
+    other = Decimal("0")
+    tax = Decimal("0")
+    fees = Decimal("0")
+    fee_tax = Decimal("0")
+    net_payout = Decimal("0")
+    pages_matched = 0
 
-    if not payout_matches or not gross_matches:
-        raise ValueError("Could not extract payout totals from this PDF. Please verify it is an Uber Eats payout statement.")
+    for page in payout_pages:
+        txt = page.extract_text() or ""
+        # Only parse pages that represent a payout statement (skip order-detail overflow pages without payout summary)
+        m_payout = re.search(r"Total\s+payout[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        m_food = re.search(r"Food\s+sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        if not m_payout or not m_food:
+            continue
 
-    # Exclude Page 1 Consolidated Summary if multiple blocks exist (Pages 2..N are individual payouts)
-    idx_start = 1 if len(payout_matches) > 1 else 0
+        pages_matched += 1
+        net_payout += _parse_money(m_payout.group(1))
+        gross += _parse_money(m_food.group(1))
 
-    gross = sum((_parse_money(x) for x in gross_matches[idx_start:]), Decimal("0"))
-    other = sum((_parse_money(x) for x in other_matches[idx_start:]), Decimal("0"))
-    tax = sum((_parse_money(x) for x in tax_matches[idx_start:]), Decimal("0"))
-    fees = sum((_parse_money(x) for x in fee_matches[idx_start:]), Decimal("0"))
-    fee_tax = sum((_parse_money(x) for x in fee_tax_matches[idx_start:]), Decimal("0"))
-    net_payout = sum((_parse_money(x) for x in payout_matches[idx_start:]), Decimal("0"))
+        m_other = re.search(r"Other\s+charges[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        if m_other:
+            other += _parse_money(m_other.group(1))
+
+        m_tax = re.search(r"Tax\s+on\s+(?:food\s+)?sales[^\d\-$]*\$?([\d,]+\.\d{2})", txt, re.I)
+        if m_tax:
+            tax += _parse_money(m_tax.group(1))
+
+        m_fee = re.search(r"Marketplace\s+fee[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
+        if m_fee:
+            fees += _parse_money(m_fee.group(1))
+
+        m_fee_tax = re.search(r"Tax\s+on\s+marketplace\s+fee[^\d\-$]*-?\$?([\d,]+\.\d{2})", txt, re.I)
+        if m_fee_tax:
+            fee_tax += _parse_money(m_fee_tax.group(1))
+
+    if pages_matched == 0:
+        raise ValueError("Could not extract weekly payout summaries from this Uber Eats PDF.")
 
     return {
-        "rows_parsed": len(payout_matches[idx_start:]),
+        "rows_parsed": pages_matched,
         "gross_column": "Uber Eats PDF Payouts",
         "net_column": "Total payout (PDF)",
         "gross_total": float(gross + other),
@@ -916,7 +936,7 @@ def _parse_ubereats_pdf(raw: bytes) -> dict:
         "file_net_total": float(net_payout),
         "fee_column": "Marketplace fee (PDF)",
         "fee_total": float(fees),
-        "fee_line_items": len(fee_matches[idx_start:]),
+        "fee_line_items": pages_matched,
         "processing_fee_total": 0.0,
         "tip_total": 0.0,
         "promo_total": 0.0,
