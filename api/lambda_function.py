@@ -1151,32 +1151,33 @@ def build_ledger(
     promo_total: float = None,
     tax_total: float = None,
     adjustment_total: float = None,
-    force_rate: bool = False,
-) -> dict:
-    gross = d2(gross_total)
-    if platform in FILE_FEE_PLATFORMS:
-        return _trust_ledger(gross, d2(fee_total or 0))
-
-    # Use exact fee column from CSV unless user explicitly clicked Recalculate with a custom rate
-    use_file_fees = (fee_total is not None) and not force_rate
-    if use_file_fees:
-        commission = d2(fee_total)
-def build_ledger(
-    gross_total: float,
-    commission_rate: float,
-    platform: str = "",
-    fee_total: float = None,
-    processing_fee_total: float = None,
-    tip_total: float = None,
-    promo_total: float = None,
-    tax_total: float = None,
-    adjustment_total: float = None,
     refund_total: float = None,
+    custom_lines: list = None,
     force_rate: bool = False,
 ) -> dict:
+    if custom_lines:
+        formatted = []
+        for x in custom_lines:
+            dr = float(d2(x.get("debit", 0)))
+            cr = float(d2(x.get("credit", 0)))
+            formatted.append({
+                "date": x.get("date"),
+                "account": x["account"],
+                "side": "debit" if dr > 0 else "credit",
+                "debit": dr,
+                "credit": cr,
+                "memo": x.get("memo", ""),
+            })
+        td = d2(sum(d2(x["debit"]) for x in formatted))
+        tc = d2(sum(d2(x["credit"]) for x in formatted))
+        return {
+            "lines": formatted,
+            "total_debits": float(td),
+            "total_credits": float(tc),
+            "balanced": td == tc and td > 0,
+        }
+
     gross = d2(gross_total)
-    if platform in FILE_FEE_PLATFORMS:
-        return _trust_ledger(gross, d2(fee_total or 0))
 
     # Use exact fee column from CSV unless user explicitly clicked Recalculate with a custom rate
     use_file_fees = (fee_total is not None) and not force_rate
@@ -1280,6 +1281,9 @@ XERO_JOURNAL_HEADERS = ["*Narration", "*Date", "Description", "*AccountCode", "*
 
 XERO_ACCOUNT_CODES = {
     "Bank Clearing Account": "105",
+    "Card Processor Clearing": "106",
+    "Uber Eats Clearing Account": "107",
+    "Cash Clearing / Till Drawer": "108",
     "Delivery Commissions Expense": "404",
     "Merchant Processing Fees": "405",
     "Merchant-Funded Promotions": "406",
@@ -1287,23 +1291,28 @@ XERO_ACCOUNT_CODES = {
     "Delivery Refunds & Comps": "408",
     "Gross Sales Revenue": "200",
     "Sales Tax Payable": "820",
+    "GST Paid on Fees (ITC)": "821",
     "Employee Tips Payable": "825",
+    "Gift Card Liability": "830",
 }
 
-
 def ledger_to_xero_csv(payout: dict) -> bytes:
-    """Exports a balanced Xero Manual Journal CSV (Debits positive, Credits negative)."""
-    journal_date = date.today().strftime("%Y-%m-%d")
-    narration = safe_cell(f"{PLATFORM_NAMES.get(payout['platform'], payout['platform'])} payout split - {payout['filename']}")
+    """Exports a balanced Xero Manual Journal CSV (Debits positive, Credits negative) grouped by payout date."""
+    fallback_date = date.today().strftime("%Y-%m-%d")
+    base_label = safe_cell(f"{PLATFORM_NAMES.get(payout['platform'], payout['platform'])} payout split - {payout['filename']}")
     rows = []
     for line in payout["ledger"]["lines"]:
         amt = d2(line["debit"]) - d2(line["credit"])
         if amt == 0:
             continue
-        code = XERO_ACCOUNT_CODES.get(line["account"], "200")
-        desc = safe_cell(f"{line['account']} — {line['memo']}")
-        rows.append([narration, journal_date, desc, code, "Tax Exempt (0%)", f"{amt:.2f}"])
+        row_date = line.get("date") or fallback_date
+        narration = f"{base_label} ({row_date})" if line.get("date") else base_label
+        acct = line["account"]
+        code = "200" if acct.startswith("Gross Sales") else XERO_ACCOUNT_CODES.get(acct, "200")
+        desc = safe_cell(f"{acct} — {line['memo']}")
+        rows.append([narration, row_date, desc, code, "Tax Exempt (0%)", f"{amt:.2f}"])
     return pd.DataFrame(rows, columns=XERO_JOURNAL_HEADERS).to_csv(index=False).encode("utf-8")
+
 
 
 # =====================================================================
@@ -1955,6 +1964,7 @@ async def split_payout(
         tax_total=parsed.get("tax_total"),
         adjustment_total=parsed.get("adjustment_total"),
         refund_total=parsed.get("refund_total"),
+        custom_lines=parsed.get("custom_lines"),
     )
     doc = {
         "id": new_id("pay"), "kind": "payout", "owner_id": user["user_id"],
