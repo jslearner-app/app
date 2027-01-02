@@ -881,7 +881,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
 
     combined_tips = tips_total + grat_total
     has_tenders = sum(tenders.values()) > 0
-
+    cash_paid_out = combined_tips if tenders["cash"] > 0 else Decimal("0")
 
     custom_lines = []
     if has_tenders:
