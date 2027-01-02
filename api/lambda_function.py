@@ -865,27 +865,31 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
                 if amt > 0:
                     categories[raw_cells[0]] = amt
 
-            elif s_lower == "payments summary" and first not in ("payment type", "total") and len(raw_cells) >= 3:
-                # Toast Payments summary: [Payment type, Subtype, Count, Amount, Tips, Gratuity, Total, % of Total]
-                label = f"{raw_cells[0]} {raw_cells[1]}".lower()
-                if "total" in label:
+            elif s_lower == "payments summary":
+                row_text = " ".join(raw_cells).lower()
+                if "payment type" in row_text or first == "total":
                     continue
-                # Drop trailing percentage column (either contains '%' or is a small decimal <= 1.0 when row has >4 cols)
-                num_cells = [c for c in raw_cells[2:] if "%" not in c]
-                if len(num_cells) >= 2 and _parse_money(num_cells[-1]) <= Decimal("1.00") and _parse_money(num_cells[-2]) > Decimal("1.00"):
-                    num_cells = num_cells[:-1]
-                amt = _parse_money(num_cells[-1]) if num_cells else Decimal("0")
-                if amt <= 0:
+                # Extract numeric columns (ignore '%' cells and small decimal percentage floats < 1.0)
+                nums = []
+                for c in raw_cells:
+                    if "%" in c:
+                        continue
+                    v = _parse_money(c)
+                    if v > Decimal("1.00"):
+                        nums.append(v)
+                if len(nums) < 2:
                     continue
-                if "uber" in label:
+                # Last numeric column > $1.00 is the dollar Total (Count is first, Total is last)
+                amt = nums[-1]
+                if "uber" in row_text:
                     tenders["uber"] += amt
-                elif "cash" in label:
+                elif "cash" in row_text:
                     tenders["cash"] += amt
-                elif "gift" in label:
+                elif "gift" in row_text:
                     tenders["gift"] += amt
-                elif "voucher" in label or "promo" in label:
+                elif "voucher" in row_text or "promo" in row_text:
                     tenders["voucher"] += amt
-                elif any(k in label for k in ("interac", "mastercard", "visa", "amex", "discover", "debit", "credit")):
+                elif any(k in row_text for k in ("interac", "mastercard", "visa", "amex", "discover", "debit", "credit")):
                     tenders["card"] += amt
 
     if gross_sales == 0:
