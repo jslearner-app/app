@@ -879,9 +879,12 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
 
-    combined_tips = tips_total + grat_total
-    has_tenders = sum(tenders.values()) > 0
-    cash_paid_out = combined_tips if tenders["cash"] > 0 else Decimal("0")
+        combined_tips = tips_total + grat_total
+    expected_clearing = gross_sales - discounts + tax_total + combined_tips
+    parsed_tender_sum = sum(tenders.values())
+    # Only use itemized tender rows if they match the statement's expected tender total within $1.00
+    has_tenders = abs(parsed_tender_sum - expected_clearing) <= Decimal("1.00")
+    cash_paid_out = combined_tips if has_tenders and tenders["cash"] > 0 else Decimal("0")
 
     custom_lines = []
     if has_tenders:
@@ -896,7 +899,6 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         if tenders["voucher"] > 0:
             custom_lines.append({"date": statement_date, "account": "Merchant-Funded Promotions", "debit": float(tenders["voucher"]), "credit": 0.0, "memo": "Promotional vouchers redeemed"})
     else:
-        expected_clearing = gross_sales - discounts + tax_total + combined_tips
         custom_lines.append({"date": statement_date, "account": "Bank Clearing Account", "debit": float(expected_clearing), "credit": 0.0, "memo": "Total POS net sales, tax & tips collected"})
 
     if discounts > 0:
@@ -917,7 +919,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     if cash_paid_out > 0:
         custom_lines.append({"date": statement_date, "account": "Cash Clearing / Till Drawer", "debit": 0.0, "credit": float(cash_paid_out), "memo": "Cash drawer offset for tips paid out"})
 
-    net_clearing = (tenders["card"] + tenders["uber"] + tenders["cash"] - cash_paid_out) if has_tenders else (gross_sales - discounts + tax_total + combined_tips)
+    net_clearing = (tenders["card"] + tenders["uber"] + tenders["cash"] - cash_paid_out) if has_tenders else expected_clearing
 
     return {
         "rows_parsed": len(wb.sheet_names),
