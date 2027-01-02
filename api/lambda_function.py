@@ -867,7 +867,8 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
 
             elif s_lower == "payments summary":
                 row_text = " ".join(raw_cells).lower()
-                if "payment type" in row_text or "total" in row_text or first in ("credit/debit", "other", "gift cards"):
+                # Skip only header rows and the bottom Total row (do NOT skip "Credit/Debit" because Interac is on that row!)
+                if "payment type" in row_text or first == "total":
                     continue
                 nums = []
                 for c in raw_cells:
@@ -878,6 +879,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
                         nums.append(v)
                 if len(nums) < 2:
                     continue
+
                 amt = nums[-1]
                 if "uber" in row_text:
                     tenders["uber"] += amt
@@ -955,8 +957,6 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         "adjustment_total": 0.0,
         "custom_lines": custom_lines,
     }
-
-
 
 def _parse_ubereats_pdf(raw: bytes) -> dict:
     """Extracts each weekly payout page separately with exact deposit date, pre-tax sales, fees & recoverable fee GST."""
