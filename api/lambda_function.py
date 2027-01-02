@@ -821,6 +821,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     wb = pd.ExcelFile(io.BytesIO(raw))
 
     gross_sales = Decimal("0")
+    net_sales = Decimal("0")
     discounts = Decimal("0")
     tax_total = Decimal("0")
     tips_total = Decimal("0")
@@ -835,54 +836,67 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         s_lower = sheet.strip().lower()
 
         for _, row in df.iterrows():
-            cells = [str(c).strip() for c in row.tolist() if str(c).strip() != "" and "%" not in str(c)]
-            if not cells:
+            raw_cells = [str(c).strip() for c in row.tolist() if str(c).strip() != ""]
+            if not raw_cells:
                 continue
-            first = cells[0].lower()
 
-            m_dt = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:-|to)\s*(\d{4}-\d{2}-\d{2})", " ".join(cells))
+            m_dt = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:-|to)\s*(\d{4}-\d{2}-\d{2})", " ".join(raw_cells))
             if m_dt:
                 statement_date = m_dt.group(2)
 
+            first = raw_cells[0].lower()
+
             if s_lower in ("revenue summary", "net sales summary", "all data"):
-                if first == "gross sales" and len(cells) > 1 and gross_sales == 0:
-                    gross_sales = _parse_money(cells[1])
-                elif first in ("discounts", "discount", "total discounts") and len(cells) > 1 and discounts == 0:
-                    discounts = abs(_parse_money(cells[1]))
-                elif first in ("tax", "taxes", "gst", "total tax") and len(cells) > 1 and tax_total == 0:
-                    tax_total = _parse_money(cells[1])
-                elif first in ("tips", "total tips") and len(cells) > 1 and tips_total == 0:
-                    tips_total = _parse_money(cells[1])
-                elif first in ("gratuity", "gratuities", "total gratuity") and len(cells) > 1 and grat_total == 0:
-                    grat_total = _parse_money(cells[1])
+                if first == "gross sales" and len(raw_cells) > 1 and gross_sales == 0:
+                    gross_sales = _parse_money(raw_cells[1])
+                elif first == "net sales" and len(raw_cells) > 1 and net_sales == 0:
+                    net_sales = _parse_money(raw_cells[1])
+                elif "discount" in first and len(raw_cells) > 1 and discounts == 0:
+                    discounts = abs(_parse_money(raw_cells[1]))
+                elif first in ("tax", "taxes", "gst", "total tax") and len(raw_cells) > 1 and tax_total == 0:
+                    tax_total = _parse_money(raw_cells[1])
+                elif first in ("tips", "total tips") and len(raw_cells) > 1 and tips_total == 0:
+                    tips_total = _parse_money(raw_cells[1])
+                elif first in ("gratuity", "gratuities", "total gratuity") and len(raw_cells) > 1 and grat_total == 0:
+                    grat_total = _parse_money(raw_cells[1])
 
-            elif s_lower == "sales category summary" and first not in ("sales category", "total") and len(cells) >= 3:
-                amt = _parse_money(cells[2])
+            elif s_lower == "sales category summary" and first not in ("sales category", "total") and len(raw_cells) >= 3:
+                amt = _parse_money(raw_cells[2])
                 if amt > 0:
-                    categories[cells[0]] = amt
+                    categories[raw_cells[0]] = amt
 
-            elif s_lower == "payments summary" and first not in ("payment type", "total", "credit/debit") and len(cells) >= 2:
-                amt = _parse_money(cells[-1])
+            elif s_lower == "payments summary" and first not in ("payment type", "total") and len(raw_cells) >= 3:
+                # Toast Payments summary: [Payment type, Subtype, Count, Amount, Tips, Gratuity, Total, % of Total]
+                label = f"{raw_cells[0]} {raw_cells[1]}".lower()
+                if "total" in label:
+                    continue
+                # Drop trailing percentage column (either contains '%' or is a small decimal <= 1.0 when row has >4 cols)
+                num_cells = [c for c in raw_cells[2:] if "%" not in c]
+                if len(num_cells) >= 2 and _parse_money(num_cells[-1]) <= Decimal("1.00") and _parse_money(num_cells[-2]) > Decimal("1.00"):
+                    num_cells = num_cells[:-1]
+                amt = _parse_money(num_cells[-1]) if num_cells else Decimal("0")
                 if amt <= 0:
                     continue
-                if "uber" in first:
+                if "uber" in label:
                     tenders["uber"] += amt
-                elif "cash" in first:
+                elif "cash" in label:
                     tenders["cash"] += amt
-                elif "gift" in first:
+                elif "gift" in label:
                     tenders["gift"] += amt
-                elif "voucher" in first or "promo" in first:
+                elif "voucher" in label or "promo" in label:
                     tenders["voucher"] += amt
-                elif first in ("interac", "mastercard", "visa", "amex", "discover", "debit", "credit"):
+                elif any(k in label for k in ("interac", "mastercard", "visa", "amex", "discover", "debit", "credit")):
                     tenders["card"] += amt
 
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
 
+    if discounts == 0 and net_sales > 0 and gross_sales > net_sales:
+        discounts = gross_sales - net_sales
+
     combined_tips = tips_total + grat_total
     expected_clearing = gross_sales - discounts + tax_total + combined_tips
     parsed_tender_sum = sum(tenders.values())
-    # Only use itemized tender rows if they match the statement's expected tender total within $1.00
     has_tenders = abs(parsed_tender_sum - expected_clearing) <= Decimal("1.00")
     cash_paid_out = combined_tips if has_tenders and tenders["cash"] > 0 else Decimal("0")
 
@@ -938,6 +952,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         "adjustment_total": 0.0,
         "custom_lines": custom_lines,
     }
+
 
 
 def _parse_ubereats_pdf(raw: bytes) -> dict:
