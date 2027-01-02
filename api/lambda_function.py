@@ -867,9 +867,8 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
 
             elif s_lower == "payments summary":
                 row_text = " ".join(raw_cells).lower()
-                if "payment type" in row_text or first == "total":
+                if "payment type" in row_text or "total" in row_text or first in ("credit/debit", "other", "gift cards"):
                     continue
-                # Extract numeric columns (ignore '%' cells and small decimal percentage floats < 1.0)
                 nums = []
                 for c in raw_cells:
                     if "%" in c:
@@ -879,7 +878,6 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
                         nums.append(v)
                 if len(nums) < 2:
                     continue
-                # Last numeric column > $1.00 is the dollar Total (Count is first, Total is last)
                 amt = nums[-1]
                 if "uber" in row_text:
                     tenders["uber"] += amt
@@ -889,8 +887,9 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
                     tenders["gift"] += amt
                 elif "voucher" in row_text or "promo" in row_text:
                     tenders["voucher"] += amt
-                elif any(k in row_text for k in ("interac", "mastercard", "visa", "amex", "discover", "debit", "credit")):
+                elif any(k in row_text for k in ("interac", "mastercard", "visa", "amex", "discover")):
                     tenders["card"] += amt
+
 
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
