@@ -817,7 +817,7 @@ def _parse_money(text: str) -> Decimal:
         return Decimal("0")
 
 def _parse_toast_xlsx(raw: bytes) -> dict:
-    """Extracts exact Toast Sales Summary categories, discounts, tender splits, GST, and tips."""
+    """Reads Toast Sales Summary .xlsx using actual sheet table headers for exact 14-line breakdown."""
     wb = pd.ExcelFile(io.BytesIO(raw))
 
     gross_sales = Decimal("0")
@@ -835,63 +835,77 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         df = wb.parse(sheet, header=None).fillna("")
         s_lower = sheet.strip().lower()
 
+        # 1. Scan for statement date & Revenue/Net Sales summary rows
         for _, row in df.iterrows():
-            raw_cells = [str(c).strip() for c in row.tolist() if str(c).strip() != ""]
-            if not raw_cells:
+            cells = [str(c).strip() for c in row.tolist() if str(c).strip() != ""]
+            if not cells:
                 continue
-
-            m_dt = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:-|to)\s*(\d{4}-\d{2}-\d{2})", " ".join(raw_cells))
+            m_dt = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:-|to)\s*(\d{4}-\d{2}-\d{2})", " ".join(cells))
             if m_dt:
                 statement_date = m_dt.group(2)
 
-            first = raw_cells[0].lower()
-
+            first = cells[0].lower()
             if s_lower in ("revenue summary", "net sales summary", "all data"):
-                if first == "gross sales" and len(raw_cells) > 1 and gross_sales == 0:
-                    gross_sales = _parse_money(raw_cells[1])
-                elif first == "net sales" and len(raw_cells) > 1 and net_sales == 0:
-                    net_sales = _parse_money(raw_cells[1])
-                elif "discount" in first and len(raw_cells) > 1 and discounts == 0:
-                    discounts = abs(_parse_money(raw_cells[1]))
-                elif first in ("tax", "taxes", "gst", "total tax") and len(raw_cells) > 1 and tax_total == 0:
-                    tax_total = _parse_money(raw_cells[1])
-                elif first in ("tips", "total tips") and len(raw_cells) > 1 and tips_total == 0:
-                    tips_total = _parse_money(raw_cells[1])
-                elif first in ("gratuity", "gratuities", "total gratuity") and len(raw_cells) > 1 and grat_total == 0:
-                    grat_total = _parse_money(raw_cells[1])
+                if first == "gross sales" and len(cells) > 1 and gross_sales == 0:
+                    gross_sales = _parse_money(cells[1])
+                elif first == "net sales" and len(cells) > 1 and net_sales == 0:
+                    net_sales = _parse_money(cells[1])
+                elif "discount" in first and len(cells) > 1 and discounts == 0:
+                    discounts = abs(_parse_money(cells[1]))
+                elif first in ("tax", "taxes", "gst", "total tax") and len(cells) > 1 and tax_total == 0:
+                    tax_total = _parse_money(cells[1])
+                elif first in ("tips", "total tips") and len(cells) > 1 and tips_total == 0:
+                    tips_total = _parse_money(cells[1])
+                elif first in ("gratuity", "gratuities", "total gratuity") and len(cells) > 1 and grat_total == 0:
+                    grat_total = _parse_money(cells[1])
 
-            elif s_lower == "sales category summary" and first not in ("sales category", "total") and len(raw_cells) >= 3:
-                amt = _parse_money(raw_cells[2])
-                if amt > 0:
-                    categories[raw_cells[0]] = amt
-
-            elif s_lower == "payments summary":
-                row_text = " ".join(raw_cells).lower()
-                # Skip only header rows and the bottom Total row (do NOT skip "Credit/Debit" because Interac is on that row!)
-                if "payment type" in row_text or first == "total":
-                    continue
-                nums = []
-                for c in raw_cells:
-                    if "%" in c:
+        # 2. Parse Sales category summary using the real header row
+        if s_lower == "sales category summary":
+            hdr_idx = None
+            for i, row in df.iterrows():
+                vals = [str(c).strip().lower() for c in row.tolist()]
+                if "sales category" in vals and "gross sales" in vals:
+                    hdr_idx = i
+                    col_cat = vals.index("sales category")
+                    col_gross = vals.index("gross sales")
+                    break
+            if hdr_idx is not None:
+                for _, row in df.iloc[hdr_idx + 1:].iterrows():
+                    cat_name = str(row.iloc[col_cat]).strip()
+                    if not cat_name or cat_name.lower() == "total":
                         continue
-                    v = _parse_money(c)
-                    if v > Decimal("1.00"):
-                        nums.append(v)
-                if len(nums) < 2:
-                    continue
+                    amt = _parse_money(row.iloc[col_gross])
+                    if amt > 0:
+                        categories[cat_name] = amt
 
-                amt = nums[-1]
-                if "uber" in row_text:
-                    tenders["uber"] += amt
-                elif "cash" in row_text:
-                    tenders["cash"] += amt
-                elif "gift" in row_text:
-                    tenders["gift"] += amt
-                elif "voucher" in row_text or "promo" in row_text:
-                    tenders["voucher"] += amt
-                elif any(k in row_text for k in ("interac", "mastercard", "visa", "amex", "discover")):
-                    tenders["card"] += amt
-
+        # 3. Parse Payments summary using the real "Total" column index
+        if s_lower == "payments summary":
+            hdr_idx = None
+            for i, row in df.iterrows():
+                vals = [str(c).strip().lower() for c in row.tolist()]
+                if "total" in vals and any("payment" in v for v in vals):
+                    hdr_idx = i
+                    col_tot = vals.index("total")
+                    break
+            if hdr_idx is not None:
+                for _, row in df.iloc[hdr_idx + 1:].iterrows():
+                    label_parts = [str(row.iloc[j]).strip() for j in range(col_tot) if str(row.iloc[j]).strip() != ""]
+                    row_label = " ".join(label_parts).lower()
+                    if not row_label or "total" in row_label:
+                        continue
+                    amt = _parse_money(row.iloc[col_tot])
+                    if amt <= 0:
+                        continue
+                    if "uber" in row_label:
+                        tenders["uber"] += amt
+                    elif "cash" in row_label:
+                        tenders["cash"] += amt
+                    elif "gift" in row_label:
+                        tenders["gift"] += amt
+                    elif "voucher" in row_label or "promo" in row_label:
+                        tenders["voucher"] += amt
+                    elif any(k in row_label for k in ("interac", "mastercard", "visa", "amex", "discover")):
+                        tenders["card"] += amt
 
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
@@ -957,6 +971,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
         "adjustment_total": 0.0,
         "custom_lines": custom_lines,
     }
+
 
 def _parse_ubereats_pdf(raw: bytes) -> dict:
     """Extracts each weekly payout page separately with exact deposit date, pre-tax sales, fees & recoverable fee GST."""
