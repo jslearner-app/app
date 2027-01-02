@@ -879,7 +879,7 @@ def _parse_toast_xlsx(raw: bytes) -> dict:
     if gross_sales == 0:
         raise ValueError(f"Could not locate 'Gross sales' in Toast Excel tabs: {', '.join(wb.sheet_names)}.")
 
-        combined_tips = tips_total + grat_total
+    combined_tips = tips_total + grat_total
     expected_clearing = gross_sales - discounts + tax_total + combined_tips
     parsed_tender_sum = sum(tenders.values())
     # Only use itemized tender rows if they match the statement's expected tender total within $1.00
